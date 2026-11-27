@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- AUTH-02: `internal/auth`: provider interfaces and registry (doc 10 §3), the local provider with
+  argon2id hashing (re-hash on weaker parameters, dummy hash for unknown users), the password
+  policy with an embedded common-password list, and the bootstrap admin (`admin`, password from
+  `HUB_BOOTSTRAP_ADMIN_PASSWORD` or generated and logged once). New dependency
+  `golang.org/x/crypto` v0.59.0 (argon2 only).
 - AUTH-01: migration `0002_auth.sql` (users, sessions, API tokens, event actor and ip) and store
   functions for users, sessions (idle and absolute expiry), tokens (lookup by hash) and event
   actor/ip filters. Duplicate primary keys now map to `ErrConflict`. Uses gpucloud-api v0.2.0

@@ -1,13 +1,16 @@
 package config
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"os"
@@ -74,6 +77,35 @@ func TestAllSet(t *testing.T) {
 	require.Equal(t, LogFormatText, c.LogFormat)
 }
 
+func TestBootstrapAdminPassword(t *testing.T) {
+	pw := " pw-" + rand.Text() + " "
+	c, err := Load(env(map[string]string{"HUB_BOOTSTRAP_ADMIN_PASSWORD": pw}), false)
+	require.NoError(t, err)
+	require.Equal(t, pw, c.BootstrapAdminPassword.Reveal(), "taken exactly as set, spaces included")
+
+	// The value never shows up when the config is printed, logged or encoded.
+	var logs bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logs, nil)).Info("config", slog.Any("cfg", c), slog.Any("pw", c.BootstrapAdminPassword))
+	j, err := json.Marshal(c)
+	require.NoError(t, err)
+	secret := strings.TrimSpace(pw)
+	for _, out := range []string{
+		fmt.Sprintf("%v", c), fmt.Sprintf("%+v", c), fmt.Sprintf("%#v", c),
+		fmt.Sprintf("%s|%v", c.BootstrapAdminPassword, c), fmt.Sprintf("%q", c.BootstrapAdminPassword),
+		fmt.Sprintf("%x", c.BootstrapAdminPassword), fmt.Sprint(c.BootstrapAdminPassword),
+		logs.String(), string(j),
+	} {
+		require.NotContains(t, out, secret)
+	}
+	require.Contains(t, fmt.Sprintf("%+v", c), "BootstrapAdminPassword:[redacted]")
+	require.Contains(t, string(j), `"BootstrapAdminPassword":"[redacted]"`)
+
+	unset, err := Load(env(nil), false)
+	require.NoError(t, err)
+	require.Empty(t, unset.BootstrapAdminPassword.Reveal())
+	require.Empty(t, unset.BootstrapAdminPassword.String(), "unset reads as empty, not [redacted]")
+}
+
 func TestInternalURLFollowsListenPort(t *testing.T) {
 	c, err := Load(env(map[string]string{"HUB_LISTEN_ADDR": "0.0.0.0:8081"}), false)
 	require.NoError(t, err)
@@ -132,6 +164,7 @@ func TestInvalidValues(t *testing.T) {
 		"log level":               {map[string]string{"LOG_LEVEL": "verbose"}, []string{"LOG_LEVEL"}},
 		"log format":              {map[string]string{"LOG_FORMAT": "xml"}, []string{"LOG_FORMAT"}},
 		"ca missing":              {map[string]string{"HUB_AGENT_CA_FILE": "/does/not/exist.pem"}, []string{"HUB_AGENT_CA_FILE"}},
+		"auth config":             {map[string]string{"HUB_AUTH_CONFIG": "/etc/hub/auth.yaml"}, []string{"HUB_AUTH_CONFIG"}},
 		"several at once": {map[string]string{
 			"HUB_PUBLIC_URL": "http://x", "LOG_LEVEL": "loud", "HUB_SHELL_MAX_SESSIONS": "-2",
 		}, []string{"HUB_SHELL_MAX_SESSIONS", "LOG_LEVEL", "HUB_PUBLIC_URL"}},

@@ -41,7 +41,36 @@ type Config struct {
 
 	LogLevel  slog.Level // LOG_LEVEL: debug, info, warn, error
 	LogFormat string     // LOG_FORMAT: json or text ("auto" resolves at Load)
+
+	// BootstrapAdminPassword is HUB_BOOTSTRAP_ADMIN_PASSWORD (doc 10 §4.2),
+	// exactly as set (not trimmed). Empty = generate one on first start. The
+	// password policy is checked by auth.Local.Bootstrap.
+	BootstrapAdminPassword Secret
 }
+
+// Secret is a configuration value that must never be printed or logged. fmt
+// and slog show "[redacted]" (or "" when unset); Reveal returns the value.
+type Secret string
+
+// Reveal returns the secret value.
+func (s Secret) Reveal() string { return string(s) }
+
+// String implements fmt.Stringer (%v, %s, %q, %x) without the value.
+func (s Secret) String() string {
+	if s == "" {
+		return ""
+	}
+	return "[redacted]"
+}
+
+// GoString implements fmt.GoStringer (%#v) without the value.
+func (s Secret) GoString() string { return `config.Secret("` + s.String() + `")` }
+
+// LogValue implements slog.LogValuer without the value.
+func (s Secret) LogValue() slog.Value { return slog.StringValue(s.String()) }
+
+// MarshalText keeps the value out of JSON and other text encodings.
+func (s Secret) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
 
 // Log formats.
 const (
@@ -97,6 +126,13 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 		c.AgentURL = l.externalURL("HUB_AGENT_URL", v, c.AllowInsecureHTTP)
 	}
 	c.InternalURL = l.internalURL(l.str("HUB_INTERNAL_URL", "http://127.0.0.1:"+port))
+
+	// Doc 10 §15. Static admin auth only for now: the local provider is the
+	// only one, so an auth.yaml (LDAP providers) is refused rather than ignored.
+	c.BootstrapAdminPassword = Secret(getenv("HUB_BOOTSTRAP_ADMIN_PASSWORD"))
+	if v := l.str("HUB_AUTH_CONFIG", ""); v != "" {
+		l.fail("HUB_AUTH_CONFIG: %q is set, but this hub supports only the local provider (LDAP comes later); unset it", v)
+	}
 
 	c.AgentCAFile = l.str("HUB_AGENT_CA_FILE", "")
 	if c.AgentCAFile != "" {

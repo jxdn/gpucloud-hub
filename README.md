@@ -40,6 +40,8 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_SHELL_BIN_DIR` | `/opt/hub-shell/bin` | Only directory on the web shell's `PATH` |
 | `HUB_SHELL_MAX_SESSIONS` | `10` | |
 | `HUB_SHELL_IDLE_TIMEOUT` | `30m` | |
+| `HUB_BOOTSTRAP_ADMIN_PASSWORD` | empty | Password for the local `admin` created on first start, when no enabled local admin exists. Must meet the password policy (12–128 characters, not the username, not a common password), or the hub refuses to start. Empty: a 20-character password is generated and logged once at WARN, and must be changed at first login. Never changes an existing admin's password |
+| `HUB_AUTH_CONFIG` | empty | Not supported yet (LDAP comes later): the hub refuses to start when it is set |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `auto` | `json`, `text`, or `auto` (text on a terminal, JSON otherwise) |
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/jxdn/gpucloud-api/version"
 
+	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/server"
 	"github.com/jxdn/gpucloud-hub/internal/store"
@@ -73,6 +74,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return err
 	}
 	defer func() { _ = st.Close() }()
+
+	// Doc 10 §4.2: make sure an enabled local admin exists before serving.
+	local := auth.NewLocal(st, auth.NewHasher(auth.DefaultParams()), log)
+	if _, err := local.Bootstrap(ctx, cfg.BootstrapAdminPassword.Reveal()); err != nil {
+		return err
+	}
 
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
