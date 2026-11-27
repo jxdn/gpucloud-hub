@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jxdn/gpucloud-api/api"
@@ -13,10 +14,17 @@ import (
 // User is a user row: the API view plus fields the API never returns.
 type User struct {
 	api.User
-	ExternalID   string     // local: same as ID; ldap: objectGUID / entryUUID
-	PasswordHash string     // argon2id PHC string; empty for directory users
-	LastSyncedAt *time.Time // last background sync (ldap)
-	UpdatedAt    time.Time
+	// The fields below are hub-internal: never serialised, so writing or
+	// logging a store.User by mistake can't leak the password hash.
+	ExternalID   string     `json:"-"` // local: same as ID; ldap: objectGUID / entryUUID
+	PasswordHash string     `json:"-"` // argon2id PHC string; empty for directory users
+	LastSyncedAt *time.Time `json:"-"` // last background sync (ldap)
+	UpdatedAt    time.Time  `json:"-"`
+}
+
+// LogValue keeps the password hash out of logs (slog).
+func (u User) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("id", u.ID), slog.String("username", u.Username))
 }
 
 // NewUser is the input to CreateUser. The caller generates the ID (package ids),
@@ -119,6 +127,22 @@ func (o ops) SetUserRole(ctx context.Context, id string, role api.Role) error {
 // caller's job (DeleteUserSessions), in the same transaction.
 func (o ops) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
 	return o.updateUser(ctx, id, `disabled = ?`, disabled)
+}
+
+// DisableUser disables a user and deletes all their sessions in one
+// transaction (doc 10 §6), returning how many sessions it deleted. Their
+// tokens stay but stop working while the user is disabled (doc 10 §7).
+func (o ops) DisableUser(ctx context.Context, id string) (int64, error) {
+	var n int64
+	err := o.atomic(ctx, func(tx *Tx) error {
+		if err := tx.SetUserDisabled(ctx, id, true); err != nil {
+			return err
+		}
+		var err error
+		n, err = tx.DeleteUserSessions(ctx, id, "")
+		return err
+	})
+	return n, err
 }
 
 // SetUserPassword stores a new password hash and the must-change flag

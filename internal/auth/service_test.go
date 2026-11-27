@@ -35,7 +35,7 @@ func (n nameOnly) DisplayName() string { return n.id }
 
 func newService(t *testing.T, e *env, extra ...Provider) *Service {
 	t.Helper()
-	s, err := NewService(e.st, append([]Provider{e.local}, extra...)...)
+	s, err := NewService(e.st, testOptions(), append([]Provider{e.local}, extra...)...)
 	require.NoError(t, err)
 	return s
 }
@@ -50,7 +50,7 @@ func TestServiceProviders(t *testing.T) {
 		{ID: "corp-ad", Type: "ldap", DisplayName: "Fake corp-ad"},
 	}, s.Providers())
 
-	_, err := NewService(e.st, e.local, e.local)
+	_, err := NewService(e.st, testOptions(), e.local, e.local)
 	require.ErrorContains(t, err, `duplicate provider id "local"`)
 }
 

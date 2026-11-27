@@ -17,8 +17,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
+	"github.com/jxdn/gpucloud-api/ids"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -42,10 +44,16 @@ func (s *syncBuffer) String() string {
 }
 
 type testHub struct {
-	srv  *Server
-	st   *store.Store
-	logs *syncBuffer
-	http *httptest.Server
+	srv    *Server
+	st     *store.Store
+	auth   *auth.Service
+	logs   *syncBuffer
+	http   *httptest.Server
+	client *http.Client // sends adminToken unless the request has its own credentials
+	admin  store.User
+	// adminToken is a bearer token for admin, so the T05 API tests can call the
+	// authenticated user API without a login route (AUTH-04).
+	adminToken string
 }
 
 // newTestHub starts a hub on a temp-dir store. opts can change the loaded config.
@@ -64,10 +72,59 @@ func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	h := &testHub{srv: New(cfg, log, st), st: st, logs: logs}
+	aopts := auth.OptionsFromConfig(cfg, log)
+	aopts.FailDelay = func(context.Context) {}
+	local := auth.NewLocal(st, auth.NewHasher(auth.Params{MemoryKiB: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}), log)
+	svc, err := auth.NewService(st, aopts, local)
+	require.NoError(t, err)
+
+	h := &testHub{srv: New(cfg, log, st, svc), st: st, auth: svc, logs: logs}
+	h.admin = h.addUser(t, "admin", api.RoleAdmin)
+	h.adminToken = h.newToken(t, h.admin.ID, "test-admin")
 	h.http = httptest.NewServer(h.srv.Handler())
 	t.Cleanup(h.http.Close)
+	h.client = &http.Client{Transport: bearerTransport{token: h.adminToken, base: http.DefaultTransport}}
 	return h
+}
+
+// bearerTransport adds a bearer token to requests that carry no credentials.
+type bearerTransport struct {
+	token string
+	base  http.RoundTripper
+}
+
+func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("Authorization") == "" && r.Header.Get("Cookie") == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	return b.base.RoundTrip(r)
+}
+
+// addUser creates a local user without a password.
+func (h *testHub) addUser(t *testing.T, username string, role api.Role) store.User {
+	t.Helper()
+	u, err := h.st.CreateUser(context.Background(), store.NewUser{
+		ID: ids.NewUserID(), ProviderID: api.ProviderLocal, Username: username, Role: role,
+	})
+	require.NoError(t, err)
+	return u
+}
+
+// newToken creates an API token for a user and returns its secret.
+func (h *testHub) newToken(t *testing.T, userID, name string) string {
+	t.Helper()
+	_, secret, err := h.auth.CreateAPIToken(context.Background(), auth.NewAPIToken{UserID: userID, Name: name})
+	require.NoError(t, err)
+	return secret
+}
+
+// newSession creates a session for a user and returns the Cookie header value.
+func (h *testHub) newSession(t *testing.T, userID string) string {
+	t.Helper()
+	id, err := h.auth.CreateSession(context.Background(), userID, auth.LoginMeta{IP: "192.0.2.1"})
+	require.NoError(t, err)
+	return auth.SessionCookieName + "=" + id
 }
 
 // addRoute mounts an extra handler for middleware tests.
@@ -82,7 +139,7 @@ func (h *testHub) get(t *testing.T, path string, hdr ...string) *http.Response {
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := h.client.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp

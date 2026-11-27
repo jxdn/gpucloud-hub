@@ -134,12 +134,22 @@ func decodeHash(s string) (Params, []byte, []byte, error) {
 		return Params{}, nil, nil, ErrMalformedHash
 	}
 	p.SaltLen, p.KeyLen = uint32(len(salt)), uint32(len(key))
-	if p.Threads < 1 || p.Time < 1 || p.Time > 64 || p.MemoryKiB < 8*uint32(p.Threads) || p.MemoryKiB > 1<<21 ||
+	if p.Threads < 1 || p.Threads > maxDecodeThreads || p.Time < 1 || p.Time > maxDecodeTime ||
+		p.MemoryKiB < 8*uint32(p.Threads) || p.MemoryKiB > maxDecodeMemoryKiB ||
 		p.SaltLen < 8 || p.SaltLen > 64 || p.KeyLen < 16 || p.KeyLen > 64 {
 		return Params{}, nil, nil, ErrMalformedHash
 	}
 	return p, salt, key, nil
 }
+
+// Upper bounds for parameters read from a stored hash. A login against a
+// tampered or corrupt row must not make the hub allocate gigabytes or spin for
+// minutes; these leave ample headroom above the current parameters.
+const (
+	maxDecodeMemoryKiB = 256 * 1024 // 256 MiB
+	maxDecodeTime      = 10
+	maxDecodeThreads   = 16
+)
 
 // PolicyError says why a new password is not acceptable. Its message is safe
 // to show to the user and never contains the password.

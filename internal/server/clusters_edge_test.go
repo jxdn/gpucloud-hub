@@ -168,7 +168,7 @@ func TestCreateClusterBodyEdges(t *testing.T) {
 			if tc.body == "" {
 				req, err := http.NewRequest(http.MethodPost, h.http.URL+"/api/v1/clusters", nil)
 				require.NoError(t, err)
-				resp, err = http.DefaultClient.Do(req)
+				resp, err = h.client.Do(req)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = resp.Body.Close() })
 			} else {
@@ -231,7 +231,7 @@ func TestConcurrentCreateSameName(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Post(h.http.URL+"/api/v1/clusters", "application/json", strings.NewReader(`{"name":"edge-1"}`))
+			resp, err := h.client.Post(h.http.URL+"/api/v1/clusters", "application/json", strings.NewReader(`{"name":"edge-1"}`))
 			if err != nil {
 				return
 			}

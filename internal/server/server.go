@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -26,16 +27,18 @@ const (
 
 // Server holds the hub's HTTP handlers and their dependencies.
 type Server struct {
-	cfg     config.Config
-	log     *slog.Logger
-	store   *store.Store
-	handler http.Handler
+	cfg          config.Config
+	log          *slog.Logger
+	store        *store.Store
+	auth         *auth.Service
+	publicOrigin string // origin of HUB_PUBLIC_URL, for the CSRF check
+	handler      http.Handler
 }
 
 // New builds the router. Routes are registered in the order of spec 09 §7.1;
 // later tasks add the inference, agent, proxy and shell routes.
-func New(cfg config.Config, log *slog.Logger, st *store.Store) *Server {
-	s := &Server{cfg: cfg, log: log, store: st}
+func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Service) *Server {
+	s := &Server{cfg: cfg, log: log, store: st, auth: authSvc, publicOrigin: normaliseOrigin(cfg.PublicURL)}
 
 	r := chi.NewRouter()
 	r.Use(requestID, accessLog(log), recoverer(log))
@@ -50,9 +53,11 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store) *Server {
 		// Authenticated by the cluster's agent token in the query, not by a user (doc 10 §8).
 		r.Get("/clusters/{id}/install.yaml", s.installManifest)
 
-		// User API. AUTH-03/AUTH-05 add authentication, CSRF and per-route
-		// authorization (doc 10 §2, §8) as middleware on this group.
+		// User API: session cookie or bearer token, then CSRF, then the forced
+		// password change gate (doc 10 §4.3, §6, §8). AUTH-05 adds per-route
+		// roles with requireRole.
 		r.Group(func(r chi.Router) {
+			r.Use(s.authenticate, s.csrf, s.passwordChangeGate)
 			r.Get("/clusters", s.listClusters)
 			r.Post("/clusters", s.createCluster)
 			r.Get("/clusters/{id}", s.getCluster)

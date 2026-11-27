@@ -235,3 +235,43 @@ func TestDeleteUserCascades(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, evs, 1, "events outlive the user")
 }
+
+func TestDisableUserRevokesSessions(t *testing.T) {
+	s, _ := openManual(t)
+	ctx := context.Background()
+	u := mustUser(t, s, api.ProviderLocal, "alice", api.RoleViewer)
+	other := mustUser(t, s, api.ProviderLocal, "bob", api.RoleViewer)
+	for _, id := range []string{"a", "b"} {
+		_, err := s.CreateSession(ctx, NewSession{IDHash: ids.HashToken(id), UserID: u.ID, MaxAge: time.Hour})
+		require.NoError(t, err)
+	}
+	_, err := s.CreateSession(ctx, NewSession{IDHash: ids.HashToken("c"), UserID: other.ID, MaxAge: time.Hour})
+	require.NoError(t, err)
+
+	n, err := s.DisableUser(ctx, u.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	got, err := s.GetUser(ctx, u.ID)
+	require.NoError(t, err)
+	require.True(t, got.Disabled)
+	_, err = s.GetSession(ctx, ids.HashToken("a"), time.Hour)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = s.GetSession(ctx, ids.HashToken("c"), time.Hour)
+	require.NoError(t, err, "other users keep their sessions")
+
+	_, err = s.DisableUser(ctx, "u-zzzzzzzzzz")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// Inside a caller's transaction it joins that transaction.
+	_, err = s.CreateSession(ctx, NewSession{IDHash: ids.HashToken("d"), UserID: other.ID, MaxAge: time.Hour})
+	require.NoError(t, err)
+	err = s.InTx(ctx, func(tx *Tx) error {
+		if _, err := tx.DisableUser(ctx, other.ID); err != nil {
+			return err
+		}
+		return ErrConflict
+	})
+	require.ErrorIs(t, err, ErrConflict)
+	_, err = s.GetSession(ctx, ids.HashToken("d"), time.Hour)
+	require.NoError(t, err, "rolled back with the caller")
+}

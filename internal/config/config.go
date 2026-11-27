@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -41,6 +42,15 @@ type Config struct {
 
 	LogLevel  slog.Level // LOG_LEVEL: debug, info, warn, error
 	LogFormat string     // LOG_FORMAT: json or text ("auto" resolves at Load)
+
+	// Auth (doc 10 §6, §7, §15).
+	SessionIdleTimeout time.Duration  // HUB_SESSION_IDLE_TIMEOUT: sliding idle expiry
+	SessionMaxAge      time.Duration  // HUB_SESSION_MAX_AGE: absolute expiry
+	TokenDefaultTTL    time.Duration  // HUB_TOKEN_DEFAULT_TTL: when a token request leaves expiresIn empty
+	TokenMaxTTL        time.Duration  // HUB_TOKEN_MAX_TTL: longest lifetime a token request may ask for
+	TokenAllowNoExpiry bool           // HUB_TOKEN_ALLOW_NO_EXPIRY: allow expiresIn "0" (never expires)
+	LocalLoginEnabled  bool           // HUB_LOCAL_LOGIN_ENABLED: list the local provider on the login page
+	TrustedProxies     []netip.Prefix // HUB_TRUSTED_PROXIES: peers whose X-Forwarded-For is believed (the gateway)
 
 	// BootstrapAdminPassword is HUB_BOOTSTRAP_ADMIN_PASSWORD (doc 10 §4.2),
 	// exactly as set (not trimmed). Empty = generate one on first start. The
@@ -88,6 +98,11 @@ const (
 	DefaultShellBinDir      = "/opt/hub-shell/bin"
 	DefaultShellMaxSessions = 10
 	DefaultShellIdleTimeout = 30 * time.Minute
+
+	DefaultSessionIdleTimeout = 8 * time.Hour
+	DefaultSessionMaxAge      = 24 * time.Hour
+	DefaultTokenDefaultTTL    = 2160 * time.Hour // 90 days
+	DefaultTokenMaxTTL        = 8760 * time.Hour // 1 year, also the API's limit (api.MaxTokenExpiresIn)
 )
 
 // Error lists every problem found, one per line.
@@ -105,17 +120,24 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 	l := loader{getenv: getenv}
 
 	c := Config{
-		ListenAddr:        l.str("HUB_LISTEN_ADDR", DefaultListenAddr),
-		AllowInsecureHTTP: l.boolean("HUB_ALLOW_INSECURE_HTTP"),
-		DataDir:           l.str("HUB_DATA_DIR", DefaultDataDir),
-		AgentImage:        l.str("HUB_AGENT_IMAGE", DefaultAgentImage),
-		MockImage:         l.str("HUB_MOCK_IMAGE", DefaultMockImage),
-		EnableMockRuntime: l.boolean("HUB_ENABLE_MOCK_RUNTIME"),
-		ShellBinDir:       l.str("HUB_SHELL_BIN_DIR", DefaultShellBinDir),
-		ShellMaxSessions:  l.positiveInt("HUB_SHELL_MAX_SESSIONS", DefaultShellMaxSessions),
-		ShellIdleTimeout:  l.positiveDuration("HUB_SHELL_IDLE_TIMEOUT", DefaultShellIdleTimeout),
-		LogLevel:          l.logLevel("LOG_LEVEL"),
-		LogFormat:         l.logFormat("LOG_FORMAT", isTerminal),
+		ListenAddr:         l.str("HUB_LISTEN_ADDR", DefaultListenAddr),
+		AllowInsecureHTTP:  l.boolean("HUB_ALLOW_INSECURE_HTTP"),
+		DataDir:            l.str("HUB_DATA_DIR", DefaultDataDir),
+		AgentImage:         l.str("HUB_AGENT_IMAGE", DefaultAgentImage),
+		MockImage:          l.str("HUB_MOCK_IMAGE", DefaultMockImage),
+		EnableMockRuntime:  l.boolean("HUB_ENABLE_MOCK_RUNTIME"),
+		ShellBinDir:        l.str("HUB_SHELL_BIN_DIR", DefaultShellBinDir),
+		ShellMaxSessions:   l.positiveInt("HUB_SHELL_MAX_SESSIONS", DefaultShellMaxSessions),
+		ShellIdleTimeout:   l.positiveDuration("HUB_SHELL_IDLE_TIMEOUT", DefaultShellIdleTimeout),
+		SessionIdleTimeout: l.positiveDuration("HUB_SESSION_IDLE_TIMEOUT", DefaultSessionIdleTimeout),
+		SessionMaxAge:      l.positiveDuration("HUB_SESSION_MAX_AGE", DefaultSessionMaxAge),
+		TokenDefaultTTL:    l.positiveDuration("HUB_TOKEN_DEFAULT_TTL", DefaultTokenDefaultTTL),
+		TokenMaxTTL:        l.positiveDuration("HUB_TOKEN_MAX_TTL", DefaultTokenMaxTTL),
+		TokenAllowNoExpiry: l.boolean("HUB_TOKEN_ALLOW_NO_EXPIRY"),
+		LocalLoginEnabled:  l.booleanDefault("HUB_LOCAL_LOGIN_ENABLED", true),
+		TrustedProxies:     l.prefixes("HUB_TRUSTED_PROXIES"),
+		LogLevel:           l.logLevel("LOG_LEVEL"),
+		LogFormat:          l.logFormat("LOG_FORMAT", isTerminal),
 	}
 
 	port := l.listenPort(c.ListenAddr)
@@ -132,6 +154,15 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 	c.BootstrapAdminPassword = Secret(getenv("HUB_BOOTSTRAP_ADMIN_PASSWORD"))
 	if v := l.str("HUB_AUTH_CONFIG", ""); v != "" {
 		l.fail("HUB_AUTH_CONFIG: %q is set, but this hub supports only the local provider (LDAP comes later); unset it", v)
+	}
+	if !c.LocalLoginEnabled {
+		l.fail("HUB_LOCAL_LOGIN_ENABLED: false would hide the only provider; it needs a directory provider (LDAP comes later)")
+	}
+	if c.TokenDefaultTTL > c.TokenMaxTTL {
+		l.fail("HUB_TOKEN_DEFAULT_TTL: %s is longer than HUB_TOKEN_MAX_TTL (%s)", c.TokenDefaultTTL, c.TokenMaxTTL)
+	}
+	if c.TokenMaxTTL > DefaultTokenMaxTTL {
+		l.fail("HUB_TOKEN_MAX_TTL: %s is longer than the API allows (%s)", c.TokenMaxTTL, DefaultTokenMaxTTL)
 	}
 
 	c.AgentCAFile = l.str("HUB_AGENT_CA_FILE", "")
@@ -172,6 +203,42 @@ func (l *loader) boolean(key string) bool {
 		l.fail("%s: %q is not a boolean (use true or false)", key, v)
 	}
 	return b
+}
+
+// booleanDefault is boolean with a default for unset or invalid values
+// (an invalid value is still reported).
+func (l *loader) booleanDefault(key string, def bool) bool {
+	v := l.str(key, "")
+	if v == "" {
+		return def
+	}
+	if _, err := strconv.ParseBool(v); err != nil {
+		l.fail("%s: %q is not a boolean (use true or false)", key, v)
+		return def
+	}
+	return l.boolean(key)
+}
+
+// prefixes parses a comma-separated list of IP addresses and CIDR prefixes.
+func (l *loader) prefixes(key string) []netip.Prefix {
+	var out []netip.Prefix
+	for item := range strings.SplitSeq(l.str(key, ""), ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if a, err := netip.ParseAddr(item); err == nil {
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(item)
+		if err != nil {
+			l.fail("%s: %q is not an IP address or CIDR prefix (example: 172.18.0.0/16)", key, item)
+			continue
+		}
+		out = append(out, p.Masked())
+	}
+	return out
 }
 
 func (l *loader) positiveInt(key string, def int) int {

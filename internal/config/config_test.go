@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +43,38 @@ func TestDefaults(t *testing.T) {
 		ShellIdleTimeout: 30 * time.Minute,
 		LogLevel:         slog.LevelInfo,
 		LogFormat:        LogFormatJSON,
+
+		SessionIdleTimeout: 8 * time.Hour,
+		SessionMaxAge:      24 * time.Hour,
+		TokenDefaultTTL:    2160 * time.Hour,
+		TokenMaxTTL:        8760 * time.Hour,
+		LocalLoginEnabled:  true,
 	}, c)
+}
+
+func TestAuthSettings(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"HUB_SESSION_IDLE_TIMEOUT":  "1h",
+		"HUB_SESSION_MAX_AGE":       "12h",
+		"HUB_TOKEN_DEFAULT_TTL":     "720h",
+		"HUB_TOKEN_MAX_TTL":         "2160h",
+		"HUB_TOKEN_ALLOW_NO_EXPIRY": "true",
+		"HUB_LOCAL_LOGIN_ENABLED":   "true",
+		"HUB_TRUSTED_PROXIES":       "172.18.0.0/16, 10.0.0.5 ,::1, 192.168.1.77/24",
+	}), false)
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, c.SessionIdleTimeout)
+	require.Equal(t, 12*time.Hour, c.SessionMaxAge)
+	require.Equal(t, 720*time.Hour, c.TokenDefaultTTL)
+	require.Equal(t, 2160*time.Hour, c.TokenMaxTTL)
+	require.True(t, c.TokenAllowNoExpiry)
+	require.True(t, c.LocalLoginEnabled)
+	require.Equal(t, []netip.Prefix{
+		netip.MustParsePrefix("172.18.0.0/16"),
+		netip.MustParsePrefix("10.0.0.5/32"),
+		netip.MustParsePrefix("::1/128"),
+		netip.MustParsePrefix("192.168.1.0/24"),
+	}, c.TrustedProxies, "single addresses become /32 or /128; prefixes are masked")
 }
 
 func TestAllSet(t *testing.T) {
@@ -165,6 +197,15 @@ func TestInvalidValues(t *testing.T) {
 		"log format":              {map[string]string{"LOG_FORMAT": "xml"}, []string{"LOG_FORMAT"}},
 		"ca missing":              {map[string]string{"HUB_AGENT_CA_FILE": "/does/not/exist.pem"}, []string{"HUB_AGENT_CA_FILE"}},
 		"auth config":             {map[string]string{"HUB_AUTH_CONFIG": "/etc/hub/auth.yaml"}, []string{"HUB_AUTH_CONFIG"}},
+		"session idle":            {map[string]string{"HUB_SESSION_IDLE_TIMEOUT": "0s"}, []string{"HUB_SESSION_IDLE_TIMEOUT"}},
+		"session max age":         {map[string]string{"HUB_SESSION_MAX_AGE": "forever"}, []string{"HUB_SESSION_MAX_AGE"}},
+		"token ttl negative":      {map[string]string{"HUB_TOKEN_DEFAULT_TTL": "-1h"}, []string{"HUB_TOKEN_DEFAULT_TTL"}},
+		"token default over max":  {map[string]string{"HUB_TOKEN_DEFAULT_TTL": "2000h", "HUB_TOKEN_MAX_TTL": "1000h"}, []string{"HUB_TOKEN_DEFAULT_TTL"}},
+		"token max over a year":   {map[string]string{"HUB_TOKEN_MAX_TTL": "8761h"}, []string{"HUB_TOKEN_MAX_TTL"}},
+		"no expiry not a bool":    {map[string]string{"HUB_TOKEN_ALLOW_NO_EXPIRY": "sometimes"}, []string{"HUB_TOKEN_ALLOW_NO_EXPIRY"}},
+		"local login off":         {map[string]string{"HUB_LOCAL_LOGIN_ENABLED": "false"}, []string{"HUB_LOCAL_LOGIN_ENABLED"}},
+		"local login not a bool":  {map[string]string{"HUB_LOCAL_LOGIN_ENABLED": "nah"}, []string{"HUB_LOCAL_LOGIN_ENABLED"}},
+		"trusted proxies":         {map[string]string{"HUB_TRUSTED_PROXIES": "10.0.0.0/8, gateway"}, []string{"HUB_TRUSTED_PROXIES"}},
 		"several at once": {map[string]string{
 			"HUB_PUBLIC_URL": "http://x", "LOG_LEVEL": "loud", "HUB_SHELL_MAX_SESSIONS": "-2",
 		}, []string{"HUB_SHELL_MAX_SESSIONS", "LOG_LEVEL", "HUB_PUBLIC_URL"}},

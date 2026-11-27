@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- AUTH-03: sessions (`hub_session` cookie, idle and absolute expiry), `hub_pat_` API tokens,
+  `AuthenticateRequest`, CSRF Origin check for cookie requests, the forced-password-change gate,
+  login rate limits (5/min per user and IP, 30/min per IP) with a failed-login delay, and
+  revoke-on-disable. The user API now requires a session or token. New settings:
+  `HUB_SESSION_*`, `HUB_TOKEN_*`, `HUB_LOCAL_LOGIN_ENABLED`, `HUB_TRUSTED_PROXIES`. Store user and
+  token rows never serialise or log their hashes; stored argon2 parameters are bounded.
 - AUTH-02: `internal/auth`: provider interfaces and registry (doc 10 §3), the local provider with
   argon2id hashing (re-hash on weaker parameters, dummy hash for unknown users), the password
   policy with an embedded common-password list, and the bootstrap admin (`admin`, password from

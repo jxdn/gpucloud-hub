@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/ids"
@@ -37,6 +38,19 @@ func (l *logBuffer) String() string {
 	return l.b.String()
 }
 
+// testOptions are the hub defaults with no failed-login delay and a high rate limit.
+func testOptions() Options {
+	return Options{
+		SessionIdleTimeout: 8 * time.Hour,
+		SessionMaxAge:      24 * time.Hour,
+		TokenDefaultTTL:    2160 * time.Hour,
+		TokenMaxTTL:        8760 * time.Hour,
+		LoginsPerUserIP:    1000,
+		LoginsPerIP:        1000,
+		FailDelay:          func(context.Context) {},
+	}
+}
+
 type env struct {
 	st     *store.Store
 	hasher *Hasher
@@ -44,9 +58,29 @@ type env struct {
 	logs   *logBuffer
 }
 
-func newEnv(t *testing.T, p Params) *env {
+// clock is a manual clock for the store and the rate limiter.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newClock() *clock { return &clock{t: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)} }
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func newEnv(t *testing.T, p Params, storeOpts ...store.Option) *env {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
+	st, err := store.Open(context.Background(), t.TempDir(), storeOpts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	logs := &logBuffer{}

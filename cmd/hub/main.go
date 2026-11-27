@@ -80,6 +80,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if _, err := local.Bootstrap(ctx, cfg.BootstrapAdminPassword.Reveal()); err != nil {
 		return err
 	}
+	authSvc, err := auth.NewService(st, auth.OptionsFromConfig(cfg, log), local)
+	if err != nil {
+		return err
+	}
+	go authSvc.RunSessionCleanup(ctx, auth.SessionCleanupInterval)
 
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
@@ -107,7 +112,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		listening(ln.Addr().String())
 	}
 
-	if err := server.New(cfg, log, st).Serve(ctx, ln); err != nil {
+	if err := server.New(cfg, log, st, authSvc).Serve(ctx, ln); err != nil {
 		return err
 	}
 	log.Info("hub stopped")

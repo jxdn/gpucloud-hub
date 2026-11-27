@@ -42,6 +42,13 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_SHELL_IDLE_TIMEOUT` | `30m` | |
 | `HUB_BOOTSTRAP_ADMIN_PASSWORD` | empty | Password for the local `admin` created on first start, when no enabled local admin exists. Must meet the password policy (12–128 characters, not the username, not a common password), or the hub refuses to start. Empty: a 20-character password is generated and logged once at WARN, and must be changed at first login. Never changes an existing admin's password |
 | `HUB_AUTH_CONFIG` | empty | Not supported yet (LDAP comes later): the hub refuses to start when it is set |
+| `HUB_SESSION_IDLE_TIMEOUT` | `8h` | A browser session ends after this long without a request (sliding) |
+| `HUB_SESSION_MAX_AGE` | `24h` | A browser session ends this long after login, however active |
+| `HUB_TOKEN_DEFAULT_TTL` | `2160h` | API token lifetime when the request doesn't say |
+| `HUB_TOKEN_MAX_TTL` | `8760h` | Longest API token lifetime a request may ask for (at most `8760h`) |
+| `HUB_TOKEN_ALLOW_NO_EXPIRY` | `false` | Allow API tokens that never expire (`expiresIn: "0"`) |
+| `HUB_LOCAL_LOGIN_ENABLED` | `true` | `false` hides local login from the login page; refused until a directory provider exists |
+| `HUB_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs of the gateway. Only from these peers is `X-Forwarded-For` used for the client IP (events, login rate limits) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `auto` | `json`, `text`, or `auto` (text on a terminal, JSON otherwise) |
 

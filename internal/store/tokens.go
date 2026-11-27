@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jxdn/gpucloud-api/api"
@@ -15,8 +16,13 @@ import (
 // user's own listing.
 type APIToken struct {
 	api.APIToken
-	TokenHash string // hex SHA-256 of the full "hub_pat_..." secret
-	Ephemeral bool   // web-shell token (doc 10 §9.4): hidden from listings
+	TokenHash string `json:"-"` // hex SHA-256 of the full "hub_pat_..." secret; never serialised
+	Ephemeral bool   `json:"-"` // web-shell token (doc 10 §9.4): hidden from listings
+}
+
+// LogValue keeps the token hash out of logs (slog).
+func (t APIToken) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("id", t.ID), slog.String("name", t.Name))
 }
 
 // NewAPIToken is the input to CreateAPIToken. The caller generates the ID
