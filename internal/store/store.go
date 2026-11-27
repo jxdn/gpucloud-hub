@@ -93,7 +93,10 @@ func Open(ctx context.Context, dataDir string, opts ...Option) (*Store, error) {
 	}
 	path := filepath.Join(dataDir, FileName)
 	// Spec 09 §6.1: WAL, a busy timeout, and foreign keys (needed for ON DELETE CASCADE).
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	// _txlock=immediate: transactions take the write lock at BEGIN, so
+	// read-then-write checks such as the last-admin guard stay correct even if
+	// the connection pool ever grows beyond one.
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)

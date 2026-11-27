@@ -23,3 +23,10 @@ func TestAtLeast(t *testing.T) {
 		require.Equal(t, tt.want, AtLeast(tt.have, tt.need), "AtLeast(%q, %q)", tt.have, tt.need)
 	}
 }
+
+func TestSeesAllEvents(t *testing.T) {
+	require.True(t, SeesAllEvents(api.RoleAdmin))
+	for _, r := range []api.Role{api.RoleOperator, api.RoleViewer, "", "root"} {
+		require.False(t, SeesAllEvents(r), r)
+	}
+}

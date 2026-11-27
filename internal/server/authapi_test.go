@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -483,4 +484,51 @@ func TestPasswordChangeGateUsesRoutePattern(t *testing.T) {
 	require.Equal(t, http.StatusTeapot, code)
 	code, _ = call("/api/v1/other")
 	require.Equal(t, http.StatusForbidden, code)
+}
+
+// POST /auth/login and /auth/token refuse cross-site browser requests; clients
+// that send neither Origin nor Sec-Fetch-Site (hubctl, curl) pass.
+func TestLoginCSRF(t *testing.T) {
+	h := newTestHub(t)
+	pw := testPassword()
+	h.addLocalUser(t, "alice", api.RoleViewer, pw, false)
+	h.addLocalUser(t, "bob", api.RoleViewer, pw, false) // a second rate-limit budget
+	login := jsonBody(t, api.LoginRequest{Username: "alice", Password: pw})
+	token := func(name string) string {
+		return jsonBody(t, api.CreateTokenWithPasswordRequest{LoginRequest: api.LoginRequest{Username: "bob", Password: pw}, TokenName: name})
+	}
+
+	refused := [][]string{
+		{"Origin", "https://evil.example"},
+		{"Origin", "null"},
+		{"Origin", "https://localhost:8443.evil.example"},
+		{"Origin", "http://localhost:8443"},
+		{"Sec-Fetch-Site", "cross-site"},
+		{"Sec-Fetch-Site", "same-site"},
+		{"Origin", "https://evil.example", "Sec-Fetch-Site", "same-origin"},
+	}
+	for _, hdr := range refused {
+		for path, body := range map[string]string{"/api/v1/auth/login": login, "/api/v1/auth/token": token("x")} {
+			resp := h.send(t, http.MethodPost, path, body, hdr...)
+			require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s %v", path, hdr)
+			require.Equal(t, api.CodeCSRF, readAPIError(t, resp).Code)
+			require.Nil(t, sessionCookie(resp))
+		}
+	}
+	require.Empty(t, h.events(t, store.EventAuthLoginSucceeded), "refused before the password check")
+	require.Empty(t, h.events(t, store.EventAuthLoginFailed))
+
+	allowed := [][]string{
+		nil, // hubctl, curl
+		{"Origin", publicOrigin},
+		{"Origin", "HTTPS://LOCALHOST:8443"},
+		{"Sec-Fetch-Site", "same-origin"},
+		{"Origin", publicOrigin, "Sec-Fetch-Site", "same-origin"},
+	}
+	for i, hdr := range allowed {
+		resp := h.send(t, http.MethodPost, "/api/v1/auth/login", login, hdr...)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%v", hdr)
+		resp = h.send(t, http.MethodPost, "/api/v1/auth/token", token(fmt.Sprint("cli-", i)), hdr...)
+		require.Equal(t, http.StatusCreated, resp.StatusCode, "%v", hdr)
+	}
 }

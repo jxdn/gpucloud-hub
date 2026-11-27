@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- AUTH-05: per-route roles (doc 10 §2) with `requireRole`: cluster reads, events and the CA info
+  for viewers; cluster create and delete for admins. A generated authorization matrix test calls
+  every registered route as anonymous, viewer, operator and admin (token and session) and fails
+  for routes missing from its table. Cluster create and delete events carry the caller and client
+  IP. Below admin, `GET /api/v1/events` lists only `cluster.*` and `endpoint.*` events (an
+  allowlist; every other type is admin-only) and blanks `ip`; it accepts `actor` and `type` filters. Browser calls to `POST /auth/login` and `/auth/token` need the hub's
+  Origin. Anonymous callers get `401` for unknown paths and methods under `/api/v1`.
+  Store transactions take the write lock at BEGIN (`_txlock=immediate`).
 - AUTH-04: auth, token and user APIs (doc 10 §11): login, token-with-password, logout, me,
   change password, own tokens, admin token listing, user create/update/reset/delete with the
   last-admin guard. Each writes its `auth.*` event with actor and IP. Role changes and password

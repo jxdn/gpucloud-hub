@@ -21,3 +21,9 @@ func roleRank(r api.Role) int {
 func AtLeast(have, need api.Role) bool {
 	return roleRank(need) > 0 && roleRank(have) >= roleRank(need)
 }
+
+// SeesAllEvents reports whether a role may see every event type and the
+// client IP of events (doc 10 §14: admin only; other roles see only cluster
+// and endpoint events). Handlers that shape their output by role call this,
+// so the rule lives next to the role order, not in handlers.
+func SeesAllEvents(r api.Role) bool { return AtLeast(r, api.RoleAdmin) }

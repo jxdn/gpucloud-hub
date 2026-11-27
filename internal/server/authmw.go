@@ -18,13 +18,17 @@ import (
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
-// Routes a user who must change their password may still call (doc 10 §4.3),
-// as chi route patterns under apiPrefix.
+// Route patterns under apiPrefix that middleware needs to know: the public
+// auth routes and the ones a user who must change their password may still
+// call (doc 10 §4.3).
 const (
-	apiPrefix         = "/api/v1"
-	routeAuthMe       = "/auth/me"
-	routeAuthPassword = "/auth/password"
-	routeAuthLogout   = "/auth/logout"
+	apiPrefix          = "/api/v1"
+	routeAuthProviders = "/auth/providers"
+	routeAuthLogin     = "/auth/login"
+	routeAuthToken     = "/auth/token"
+	routeAuthMe        = "/auth/me"
+	routeAuthPassword  = "/auth/password"
+	routeAuthLogout    = "/auth/logout"
 )
 
 // passwordChangeAllowed is keyed by method and full route pattern.
@@ -77,6 +81,51 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// loginCSRF protects the public credential routes (POST /auth/login and
+// /auth/token) from cross-site forms, e.g. a page logging the victim's browser
+// into the attacker's account. A browser request must pass the same Origin
+// rule as cookie requests (csrf). A request with neither Origin nor
+// Sec-Fetch-Site is not from a browser (hubctl, curl) and carries no ambient
+// cookies, so it is allowed.
+func (s *Server) loginCSRF(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fromBrowser := r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != ""
+		if fromBrowser && !s.sameOrigin(r) {
+			writeError(w, http.StatusForbidden, api.CodeCSRF,
+				"cross-site request refused: the Origin header must match the hub's public URL")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// apiNotFound answers unknown paths under /api/v1: 401 for anonymous callers
+// (so the API can't be enumerated without credentials), 404 otherwise.
+func (s *Server) apiNotFound(w http.ResponseWriter, r *http.Request) {
+	s.authenticate(http.HandlerFunc(notFound)).ServeHTTP(w, r)
+}
+
+// apiMethodNotAllowed answers a known path with an unsupported method: 405
+// for the public routes, otherwise like apiNotFound (401 for anonymous callers).
+func (s *Server) apiMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
+	if isPublicAPIPath(chi.RouteContext(r.Context()).RoutePath) {
+		methodNotAllowed(w, r)
+		return
+	}
+	s.authenticate(http.HandlerFunc(methodNotAllowed)).ServeHTTP(w, r)
+}
+
+// isPublicAPIPath reports whether p, a path relative to apiPrefix as chi
+// routes it, is one of the routes that need no user credentials.
+func isPublicAPIPath(p string) bool {
+	switch p {
+	case routeAuthProviders, routeAuthLogin, routeAuthToken:
+		return true
+	}
+	parts := strings.Split(p, "/") // "", "clusters", "{id}", "install.yaml"
+	return len(parts) == 4 && parts[1] == "clusters" && parts[2] != "" && parts[3] == "install.yaml"
 }
 
 // passwordChangeGate lets a user flagged must_change_password reach only

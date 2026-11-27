@@ -58,8 +58,13 @@ Request logs never include query strings: the agent install URL carries a token.
 
 JSON under `/api/v1`; errors are `{"error": "...", "code": "..."}`. Apart from the public routes
 below, every route needs a session cookie (`hub_session`, from login) or an API token
-(`Authorization: Bearer hub_pat_...`); cookie requests that change state also need an `Origin`
-matching `HUB_PUBLIC_URL`. Per-route roles for the cluster routes arrive with AUTH-05.
+(`Authorization: Bearer hub_pat_...`) and the role in the "Who" column (doc 10 §2; `viewer` means
+any signed-in user, `operator` includes admins). Cookie requests that change state also need an
+`Origin` matching `HUB_PUBLIC_URL`; so do browser calls to login and token creation (a request with
+neither `Origin` nor `Sec-Fetch-Site`, such as hubctl or curl, is allowed). Too low a role is
+`403 forbidden`. Anonymous callers get `401` for every other path and method under `/api/v1`,
+unknown ones included, so the API can't be mapped without credentials; signed-in callers get the
+real `404` or `405`.
 
 Auth, tokens and users (doc 10 §11):
 
@@ -68,11 +73,11 @@ Auth, tokens and users (doc 10 §11):
 | `GET` | `/api/v1/auth/providers` | public | Login providers |
 | `POST` | `/api/v1/auth/login` | public | `{"username","password"}` → `200 {"user"}` and the session cookie. `401 invalid_credentials`, `403 account_disabled`, `429 rate_limited` (5/min per user and IP, 30/min per IP; IPv6 per /64) |
 | `POST` | `/api/v1/auth/token` | public | `{"username","password","tokenName","expiresIn"}` → `201 {"token","secret"}` (default `720h`), no cookie. `403 password_change_required` until the password is changed |
-| `POST` | `/api/v1/auth/logout` | session | `204`, cookie cleared |
-| `GET` | `/api/v1/auth/me` | any | The signed-in user |
-| `POST` | `/api/v1/auth/password` | session, local user | `{"currentPassword","newPassword"}` → `204`; ends the user's other sessions. `401 invalid_credentials`, `400 validation` |
-| `GET` / `POST` | `/api/v1/tokens` | any | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once) |
-| `DELETE` | `/api/v1/tokens/{id}` | owner or admin | `204`; `404` for anyone else |
+| `POST` | `/api/v1/auth/logout` | viewer, session | `204`, cookie cleared |
+| `GET` | `/api/v1/auth/me` | viewer | The signed-in user |
+| `POST` | `/api/v1/auth/password` | viewer, session, local user | `{"currentPassword","newPassword"}` → `204`; ends the user's other sessions. `401 invalid_credentials`, `400 validation` |
+| `GET` / `POST` | `/api/v1/tokens` | viewer | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once) |
+| `DELETE` | `/api/v1/tokens/{id}` | viewer: owner or admin | `204`; `404` for anyone else |
 | `GET` | `/api/v1/admin/tokens` | admin | Every user's tokens, with `userId` |
 | `GET` / `POST` | `/api/v1/users` | admin | Users / create a local user (`201` with a temporary password, shown once) |
 | `PATCH` | `/api/v1/users/{id}` | admin | `{"role"}` and/or `{"disabled"}`; both end the user's sessions. `409 last_admin` if no enabled local admin would remain |
@@ -81,16 +86,16 @@ Auth, tokens and users (doc 10 §11):
 
 Clusters, events and CA:
 
-| Method | Path | Result |
-|---|---|---|
-| `GET` | `/api/v1/clusters` | Clusters, sorted by name |
-| `POST` | `/api/v1/clusters` | `{"name":"edge-1"}` → `201` with the cluster, its agent token (shown only here), `installUrl`, `installCommand` and `caRequired`. `409 conflict` if the name is taken |
-| `GET` | `/api/v1/clusters/{id}` | One cluster, or `404` |
-| `DELETE` | `/api/v1/clusters/{id}` | `204`. Removes the cluster and its endpoints from the hub only; see below to remove the agent |
-| `GET` | `/api/v1/clusters/{id}/install.yaml?token=` | Agent install manifest (`text/yaml`). `403` if the token is missing or wrong |
-| `GET` | `/api/v1/events?clusterId=&endpointId=&limit=` | Events, newest first. `limit` 1-500, default 100 |
-| `GET` | `/api/v1/system/ca` | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
-| `GET` | `/ca.pem` | The same CA bundle as a download (public); `404` when none is set |
+| Method | Path | Who | Result |
+|---|---|---|---|
+| `GET` | `/api/v1/clusters` | viewer | Clusters, sorted by name |
+| `POST` | `/api/v1/clusters` | admin | `{"name":"edge-1"}` → `201` with the cluster, its agent token (shown only here), `installUrl`, `installCommand` and `caRequired`. `409 conflict` if the name is taken |
+| `GET` | `/api/v1/clusters/{id}` | viewer | One cluster, or `404` |
+| `DELETE` | `/api/v1/clusters/{id}` | admin | `204`. Removes the cluster and its endpoints from the hub only; see below to remove the agent |
+| `GET` | `/api/v1/clusters/{id}/install.yaml?token=` | the cluster's agent token | Agent install manifest (`text/yaml`). `403` if the token is missing or wrong |
+| `GET` | `/api/v1/events?clusterId=&endpointId=&actor=&type=&limit=` | viewer | Events, newest first. `limit` 1-500, default 100. Below admin, only `cluster.*` and `endpoint.*` events are listed (`auth.*`, `shell.*`, `k8s.request` and any other type are admin-only) and `ip` is empty |
+| `GET` | `/api/v1/system/ca` | viewer | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
+| `GET` | `/ca.pem` | public | The same CA bundle as a download; `404` when none is set |
 
 Connect a cluster with the `installCommand` from the create response:
 

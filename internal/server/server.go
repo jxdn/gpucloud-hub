@@ -51,48 +51,75 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 	r.Get("/ca.pem", s.caPEM) // public: needed before anyone can trust the gateway (doc 11 §2.5)
 
 	r.Route(apiPrefix, func(r chi.Router) {
+		// Anonymous callers get 401 for unknown paths and methods here, so
+		// the user API can't be enumerated without credentials (doc 10 §8).
+		r.NotFound(s.apiNotFound)
+		r.MethodNotAllowed(s.apiMethodNotAllowed)
+
 		// Authenticated by the cluster's agent token in the query, not by a user (doc 10 §8).
 		r.Get("/clusters/{id}/install.yaml", s.installManifest)
 
 		// Public auth routes; login and token creation are rate limited
-		// inside auth.Service (doc 10 §8).
-		r.Get("/auth/providers", s.listProviders)
-		r.Post("/auth/login", s.login)
-		r.Post("/auth/token", s.createTokenWithPassword)
+		// inside auth.Service, and browsers must send our Origin (doc 10 §6, §8).
+		r.Get(routeAuthProviders, s.listProviders)
+		r.With(s.loginCSRF).Post(routeAuthLogin, s.login)
+		r.With(s.loginCSRF).Post(routeAuthToken, s.createTokenWithPassword)
 
 		// User API: session cookie or bearer token, then CSRF, then the forced
-		// password change gate (doc 10 §4.3, §6, §8).
+		// password change gate (doc 10 §4.3, §6, §8), then the route's role
+		// (doc 10 §2). Every route below names its role; handlers never check.
 		r.Group(func(r chi.Router) {
 			r.Use(s.authenticate, s.csrf, s.passwordChangeGate)
 
-			r.Get(routeAuthMe, s.me)
-			r.With(requireSession).Post(routeAuthLogout, s.logout)
-			r.With(requireSession, requireLocalUser).Post(routeAuthPassword, s.changePassword)
+			// viewer: every signed-in user.
+			r.Group(func(r chi.Router) {
+				r.Use(requireRole(api.RoleViewer))
 
-			r.Get("/tokens", s.listOwnTokens)
-			r.Post("/tokens", s.createOwnToken)
-			r.With(s.tokenOwnerOrAdmin).Delete("/tokens/{id}", s.revokeToken)
+				r.Get(routeAuthMe, s.me)
+				r.With(requireSession).Post(routeAuthLogout, s.logout)
+				r.With(requireSession, requireLocalUser).Post(routeAuthPassword, s.changePassword)
 
+				r.Get("/tokens", s.listOwnTokens)
+				r.Post("/tokens", s.createOwnToken)
+				r.With(s.tokenOwnerOrAdmin).Delete("/tokens/{id}", s.revokeToken)
+
+				r.Get("/clusters", s.listClusters)
+				r.Get("/clusters/{id}", s.getCluster)
+				r.Get("/events", s.listEvents) // below admin: cluster and endpoint events only, no IPs (doc 10 §14)
+				r.Get("/system/ca", s.systemCAInfo)
+
+				// T13: GET /runtimes, GET /inference, GET /inference/{id}: viewer.
+			})
+
+			// operator
+			// T13: POST /inference, DELETE /inference/{id}: operator.
+
+			// admin
 			r.Group(func(r chi.Router) {
 				r.Use(requireRole(api.RoleAdmin))
+
+				r.Post("/clusters", s.createCluster)
+				r.Delete("/clusters/{id}", s.deleteCluster)
+
 				r.Get("/admin/tokens", s.listAllTokens)
 				r.Get("/users", s.listUsers)
 				r.Post("/users", s.createUser)
 				r.Patch("/users/{id}", s.updateUser)
 				r.Post("/users/{id}/reset-password", s.resetPassword)
 				r.Delete("/users/{id}", s.deleteUser)
-			})
 
-			// Doc 09 routes, open to every signed-in user until AUTH-05
-			// gives them roles.
-			r.Get("/clusters", s.listClusters)
-			r.Post("/clusters", s.createCluster)
-			r.Get("/clusters/{id}", s.getCluster)
-			r.Delete("/clusters/{id}", s.deleteCluster)
-			r.Get("/events", s.listEvents)
-			r.Get("/system/ca", s.systemCAInfo)
+				// AUTH-09: GET /auth/providers/status: admin.
+				// T20: GET (WebSocket) /clusters/{id}/shell: admin; the csrf
+				// middleware already checks the Origin of the upgrade.
+			})
 		})
 	})
+
+	// Later, outside /api/v1, with their own credentials (doc 10 §8):
+	//   T07/T08: /agent/v1/*: the cluster's agent token and X-Hub-Cluster-ID, no user.
+	//   T08: /k8s/{clusterId}/*: bearer API token only (no cookie), any role;
+	//        Kubernetes RBAC limits it through impersonation (doc 10 §9).
+	//   T15: /ep/{endpointId}/*: bearer API token or session cookie, any role.
 
 	// Everything else, API or not, is a JSON 404: the gateway serves the
 	// portal on the same origin (spec 11 §2.2), so the hub has no SPA fallback.

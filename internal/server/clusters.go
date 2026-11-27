@@ -11,6 +11,7 @@ import (
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/ids"
 
+	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/install"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -58,6 +59,7 @@ func (s *Server) createCluster(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.AddEvent(r.Context(), api.Event{
 			ClusterID: c.ID, Type: store.EventClusterCreated,
 			Message: fmt.Sprintf("cluster %q created", c.Name),
+			Actor:   auth.PrincipalFrom(r.Context()).Actor(), IP: s.clientIP(r),
 		})
 		return err
 	})
@@ -128,6 +130,7 @@ func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.AddEvent(r.Context(), api.Event{
 			ClusterID: id, Type: store.EventClusterDeleted,
 			Message: fmt.Sprintf("cluster %q deleted", c.Name),
+			Actor:   auth.PrincipalFrom(r.Context()).Actor(), IP: s.clientIP(r),
 		})
 		return err
 	})

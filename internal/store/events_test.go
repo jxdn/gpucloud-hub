@@ -105,3 +105,37 @@ func TestEventActorAndIP(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, both, 1)
 }
+
+// TypePrefixes is an allowlist applied in the query, so the limit counts
+// only what is returned.
+func TestEventsTypePrefixes(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for _, typ := range []string{EventClusterCreated, EventAuthLoginFailed, EventShellOpened, EventEndpointCreated,
+		EventK8sRequest, "clusterx.thing", "cluster", EventClusterDeleted} {
+		_, err := f.s.AddEvent(ctx, api.Event{Type: typ, Message: typ})
+		require.NoError(t, err)
+	}
+	allow := []string{"cluster.", "endpoint."}
+	evs, err := f.s.ListEvents(ctx, EventFilter{TypePrefixes: allow})
+	require.NoError(t, err)
+	var types []string
+	for _, e := range evs {
+		types = append(types, e.Type)
+	}
+	require.Equal(t, []string{EventClusterDeleted, EventEndpointCreated, EventClusterCreated}, types)
+
+	evs, err = f.s.ListEvents(ctx, EventFilter{TypePrefixes: allow, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, evs, 2)
+	require.Equal(t, EventEndpointCreated, evs[1].Type, "hidden events don't use up the limit")
+	evs, err = f.s.ListEvents(ctx, EventFilter{TypePrefixes: allow, Type: EventShellOpened})
+	require.NoError(t, err)
+	require.Empty(t, evs)
+	evs, err = f.s.ListEvents(ctx, EventFilter{TypePrefixes: []string{"shell."}})
+	require.NoError(t, err)
+	require.Len(t, evs, 1)
+	evs, err = f.s.ListEvents(ctx, EventFilter{})
+	require.NoError(t, err)
+	require.Len(t, evs, 8)
+}

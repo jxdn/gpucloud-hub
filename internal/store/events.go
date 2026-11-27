@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/jxdn/gpucloud-api/api"
 )
@@ -61,11 +62,12 @@ const (
 
 // EventFilter selects events. Empty fields match everything.
 type EventFilter struct {
-	ClusterID  string
-	EndpointID string
-	Actor      string
-	Type       string
-	Limit      int // 0 = DefaultEventLimit; capped at MaxEventLimit
+	ClusterID    string
+	EndpointID   string
+	Actor        string
+	Type         string
+	TypePrefixes []string // if set, only types starting with one of these (an allowlist)
+	Limit        int      // 0 = DefaultEventLimit; capped at MaxEventLimit
 }
 
 // AddEvent appends an event and returns it with its ID and time set.
@@ -110,6 +112,16 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 	if f.Type != "" {
 		q += ` AND type = ?`
 		args = append(args, f.Type)
+	}
+	if len(f.TypePrefixes) > 0 {
+		// In the query, so the limit counts only matching events. Not LIKE:
+		// '_' and '%' would need escaping.
+		conds := make([]string, len(f.TypePrefixes))
+		for i, p := range f.TypePrefixes {
+			conds[i] = `substr(type, 1, ?) = ?`
+			args = append(args, len(p), p)
+		}
+		q += ` AND (` + strings.Join(conds, ` OR `) + `)`
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
