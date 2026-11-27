@@ -1,5 +1,6 @@
-# build output
+# build output (go build ./cmd/... at the root drops binaries here)
 /bin/
+/hub
 /dist/
 coverage.out
 
