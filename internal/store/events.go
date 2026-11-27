@@ -23,6 +23,36 @@ const (
 	EventShellClosed             = "shell.closed"
 )
 
+// Auth event types (doc 10 §14). auth.* events are admin-only in the API.
+const (
+	EventAuthLoginSucceeded      = "auth.login_succeeded"
+	EventAuthLoginFailed         = "auth.login_failed" // message: attempted username + provider, never the password
+	EventAuthLoginDenied         = "auth.login_denied" // no access or disabled
+	EventAuthLogout              = "auth.logout"
+	EventAuthPasswordChanged     = "auth.password_changed"
+	EventAuthBootstrapAdmin      = "auth.bootstrap_admin_created"
+	EventAuthUserCreated         = "auth.user_created"
+	EventAuthUserUpdated         = "auth.user_updated"
+	EventAuthUserDeleted         = "auth.user_deleted"
+	EventAuthPasswordReset       = "auth.password_reset"
+	EventAuthRoleChanged         = "auth.role_changed"
+	EventAuthUserDeprovisioned   = "auth.user_deprovisioned"
+	EventAuthTokenCreated        = "auth.token_created"
+	EventAuthTokenRevoked        = "auth.token_revoked"
+	EventAuthProviderUnavailable = "auth.provider_unavailable"
+	EventK8sRequest              = "k8s.request"
+)
+
+// ActorSystem is the actor of events the hub causes itself (doc 10 §14).
+const ActorSystem = "system"
+
+// UserActor returns the actor string for a user: "<providerId>:<username>",
+// e.g. "local:admin".
+func UserActor(providerID, username string) string { return providerID + ":" + username }
+
+// AgentActor returns the actor string for a cluster's agent: "agent:<clusterId>".
+func AgentActor(clusterID string) string { return "agent:" + clusterID }
+
 // Event list limits (GET /api/v1/events, spec 09 §7.1).
 const (
 	DefaultEventLimit = 100
@@ -33,15 +63,18 @@ const (
 type EventFilter struct {
 	ClusterID  string
 	EndpointID string
+	Actor      string
+	Type       string
 	Limit      int // 0 = DefaultEventLimit; capped at MaxEventLimit
 }
 
 // AddEvent appends an event and returns it with its ID and time set.
+// Actor and IP are stored as given (empty when unknown).
 func (o ops) AddEvent(ctx context.Context, e api.Event) (api.Event, error) {
 	e.CreatedAt = o.now().UTC().Truncate(timeResolution)
 	res, err := o.db.ExecContext(ctx,
-		`INSERT INTO events (cluster_id, endpoint_id, type, message, created_at) VALUES (?, ?, ?, ?, ?)`,
-		nullable(e.ClusterID), nullable(e.EndpointID), e.Type, e.Message, formatTime(e.CreatedAt))
+		`INSERT INTO events (cluster_id, endpoint_id, type, message, actor, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		nullable(e.ClusterID), nullable(e.EndpointID), e.Type, e.Message, e.Actor, e.IP, formatTime(e.CreatedAt))
 	if err != nil {
 		return api.Event{}, fmt.Errorf("store: add event: %w", err)
 	}
@@ -60,7 +93,7 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 	case limit > MaxEventLimit:
 		limit = MaxEventLimit
 	}
-	q := `SELECT id, cluster_id, endpoint_id, type, message, created_at FROM events WHERE 1 = 1`
+	q := `SELECT id, cluster_id, endpoint_id, type, message, actor, ip, created_at FROM events WHERE 1 = 1`
 	var args []any
 	if f.ClusterID != "" {
 		q += ` AND cluster_id = ?`
@@ -69,6 +102,14 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 	if f.EndpointID != "" {
 		q += ` AND endpoint_id = ?`
 		args = append(args, f.EndpointID)
+	}
+	if f.Actor != "" {
+		q += ` AND actor = ?`
+		args = append(args, f.Actor)
+	}
+	if f.Type != "" {
+		q += ` AND type = ?`
+		args = append(args, f.Type)
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
@@ -85,7 +126,7 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 			clusterID, endpointID sql.NullString
 			createdAt             string
 		)
-		if err := rows.Scan(&e.ID, &clusterID, &endpointID, &e.Type, &e.Message, &createdAt); err != nil {
+		if err := rows.Scan(&e.ID, &clusterID, &endpointID, &e.Type, &e.Message, &e.Actor, &e.IP, &createdAt); err != nil {
 			return nil, err
 		}
 		e.ClusterID, e.EndpointID = clusterID.String, endpointID.String

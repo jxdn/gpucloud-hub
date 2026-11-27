@@ -70,14 +70,17 @@ func (f *fixture) open(t *testing.T) *Store {
 	return s
 }
 
+// numMigrations is the number of files in migrations/.
+const numMigrations = 2
+
 func TestOpenAppliesMigrations(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 
 	var n int
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n))
-	require.Equal(t, 1, n)
-	for _, table := range []string{"clusters", "endpoints", "events"} {
+	require.Equal(t, numMigrations, n)
+	for _, table := range []string{"clusters", "endpoints", "events", "users", "sessions", "api_tokens"} {
 		require.NoError(t, f.s.sqlDB.QueryRowContext(ctx,
 			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n))
 		require.Equal(t, 1, n, "table %s", table)
@@ -116,7 +119,7 @@ func TestReopenIsIdempotentAndKeepsData(t *testing.T) {
 		s := f.open(t)
 		var n int
 		require.NoError(t, s.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n))
-		require.Equal(t, 1, n)
+		require.Equal(t, numMigrations, n)
 		c, err := s.GetClusterByName(ctx, "edge-1")
 		require.NoError(t, err)
 		require.Equal(t, "c-aaaaaaaaaa", c.ID)
@@ -129,14 +132,15 @@ func TestMigrationsApplyOnlyMissingOnes(t *testing.T) {
 	ctx := context.Background()
 	fsys := fstest.MapFS{
 		"migrations/0001_init.sql":  {Data: []byte(`this would fail if it ran again`)},
-		"migrations/0002_extra.sql": {Data: []byte(`CREATE TABLE extra (x INTEGER); CREATE TABLE extra2 (y INTEGER);`)},
+		"migrations/0002_auth.sql":  {Data: []byte(`this would fail if it ran again`)},
+		"migrations/0003_extra.sql": {Data: []byte(`CREATE TABLE extra (x INTEGER); CREATE TABLE extra2 (y INTEGER);`)},
 	}
 	require.NoError(t, f.s.migrate(ctx, fsys))
 	require.NoError(t, f.s.migrate(ctx, fsys))
 
 	var n int
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n))
-	require.Equal(t, 2, n)
+	require.Equal(t, 3, n)
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx,
 		`SELECT count(*) FROM sqlite_master WHERE name IN ('extra', 'extra2')`).Scan(&n))
 	require.Equal(t, 2, n, "every statement in a migration file runs")
@@ -147,14 +151,15 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 	ctx := context.Background()
 	fsys := fstest.MapFS{
 		"migrations/0001_init.sql": {Data: []byte(`-- already applied`)},
-		"migrations/0002_bad.sql":  {Data: []byte(`CREATE TABLE half (x INTEGER); NOT VALID SQL;`)},
+		"migrations/0002_auth.sql": {Data: []byte(`-- already applied`)},
+		"migrations/0003_bad.sql":  {Data: []byte(`CREATE TABLE half (x INTEGER); NOT VALID SQL;`)},
 	}
 	err := f.s.migrate(ctx, fsys)
-	require.ErrorContains(t, err, "0002_bad.sql")
+	require.ErrorContains(t, err, "0003_bad.sql")
 
 	var n int
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n))
-	require.Equal(t, 1, n)
+	require.Equal(t, numMigrations, n)
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx,
 		`SELECT count(*) FROM sqlite_master WHERE name = 'half'`).Scan(&n))
 	require.Equal(t, 0, n, "a failed migration must leave nothing behind")

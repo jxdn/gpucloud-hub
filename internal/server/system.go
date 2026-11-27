@@ -8,14 +8,6 @@ import (
 	"github.com/jxdn/gpucloud-api/api"
 )
 
-// systemCA is the body of GET /api/v1/system/ca (doc 11 §2.5).
-//
-// Hub-local until gpucloud-api has a shared type for it.
-type systemCA struct {
-	PEM    string `json:"pem"`
-	SHA256 string `json:"sha256"` // lowercase hex SHA-256 of the exact bytes GET /ca.pem serves
-}
-
 const noCAMessage = "no CA configured: the gateway uses a publicly trusted certificate"
 
 // caPEM handles GET /ca.pem (public): the CA bundle agents and clients need
@@ -41,5 +33,5 @@ func (s *Server) systemCAInfo(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	sum := sha256.Sum256(s.cfg.AgentCAPEM)
-	writeJSON(w, http.StatusOK, systemCA{PEM: string(s.cfg.AgentCAPEM), SHA256: hex.EncodeToString(sum[:])})
+	writeJSON(w, http.StatusOK, api.SystemCA{PEM: string(s.cfg.AgentCAPEM), SHA256: hex.EncodeToString(sum[:])})
 }

@@ -157,7 +157,7 @@ func (s *Server) installManifest(w http.ResponseWriter, r *http.Request) {
 	// Hash even when the cluster is unknown, so both cases take similar time.
 	got := ids.HashToken(token)
 	if token == "" || err != nil || subtle.ConstantTimeCompare([]byte(got), []byte(c.TokenHash)) != 1 {
-		writeError(w, http.StatusForbidden, codeForbidden, "install token is missing or does not match")
+		writeError(w, http.StatusForbidden, api.CodeForbidden, "install token is missing or does not match")
 		return
 	}
 

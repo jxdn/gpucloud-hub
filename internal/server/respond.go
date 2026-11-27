@@ -11,11 +11,10 @@ import (
 	"github.com/jxdn/gpucloud-api/api"
 )
 
-// Error codes used by the hub's generic responses. The resource-level codes
-// (validation, not_found, conflict, cluster_not_connected) come from package api.
+// Error codes used by the hub's generic responses. The resource-level and auth
+// codes (validation, not_found, conflict, forbidden, ...) come from package api.
 const (
 	codeBadRequest       = "bad_request"
-	codeForbidden        = "forbidden" // install.yaml with a missing or wrong token
 	codeMethodNotAllowed = "method_not_allowed"
 	codeTooLarge         = "request_too_large"
 	codeUnavailable      = "unavailable"

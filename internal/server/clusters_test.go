@@ -244,7 +244,7 @@ func TestInstallManifestRejectsBadTokens(t *testing.T) {
 	} {
 		resp := h.get(t, path)
 		require.Equal(t, http.StatusForbidden, resp.StatusCode, name)
-		require.Equal(t, codeForbidden, readAPIError(t, resp).Code, name)
+		require.Equal(t, api.CodeForbidden, readAPIError(t, resp).Code, name)
 	}
 }
 

@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/go-chi/chi/v5 v5.5.0
-	github.com/jxdn/gpucloud-api v0.1.0
+	github.com/jxdn/gpucloud-api v0.2.0
 	github.com/stretchr/testify v1.12.1
 	modernc.org/sqlite v1.62.0
 )

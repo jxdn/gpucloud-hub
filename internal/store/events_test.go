@@ -68,3 +68,40 @@ func TestEventLimitBounds(t *testing.T) {
 		require.Len(t, got, want, "limit %d", limit)
 	}
 }
+
+func TestEventActorAndIP(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	add := func(e api.Event) api.Event {
+		got, err := f.s.AddEvent(ctx, e)
+		require.NoError(t, err)
+		return got
+	}
+	login := add(api.Event{Type: EventAuthLoginSucceeded, Message: "admin signed in",
+		Actor: UserActor(api.ProviderLocal, "admin"), IP: "192.0.2.7"})
+	add(api.Event{Type: EventAuthLoginFailed, Message: "login failed for local:mallory", IP: "198.51.100.9"})
+	add(api.Event{ClusterID: "c-aaaaaaaaaa", Type: EventClusterConnected, Message: "x", Actor: AgentActor("c-aaaaaaaaaa")})
+	add(api.Event{ClusterID: "c-aaaaaaaaaa", Type: EventClusterCreated, Message: "x", Actor: "local:admin", IP: "192.0.2.7"})
+	add(api.Event{Type: EventAuthBootstrapAdmin, Message: "x", Actor: ActorSystem})
+
+	all, err := f.s.ListEvents(ctx, EventFilter{})
+	require.NoError(t, err)
+	require.Len(t, all, 5)
+	require.Equal(t, login, all[4], "actor and ip round-trip")
+	require.Empty(t, all[3].Actor, "unknown actor stays empty")
+	require.Equal(t, "agent:c-aaaaaaaaaa", all[2].Actor)
+
+	byActor, err := f.s.ListEvents(ctx, EventFilter{Actor: "local:admin"})
+	require.NoError(t, err)
+	require.Len(t, byActor, 2)
+
+	byType, err := f.s.ListEvents(ctx, EventFilter{Type: EventAuthLoginFailed})
+	require.NoError(t, err)
+	require.Len(t, byType, 1)
+	require.Equal(t, "198.51.100.9", byType[0].IP)
+
+	both, err := f.s.ListEvents(ctx, EventFilter{ClusterID: "c-aaaaaaaaaa", Actor: "local:admin", Type: EventClusterCreated})
+	require.NoError(t, err)
+	require.Len(t, both, 1)
+}
