@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +117,9 @@ func TestInvalidValues(t *testing.T) {
 		"public url with path":    {map[string]string{"HUB_PUBLIC_URL": "https://hub/portal"}, []string{"HUB_PUBLIC_URL"}},
 		"public url with query":   {map[string]string{"HUB_PUBLIC_URL": "https://hub?x=1"}, []string{"HUB_PUBLIC_URL"}},
 		"public url with creds":   {map[string]string{"HUB_PUBLIC_URL": "https://u:p@hub"}, []string{"HUB_PUBLIC_URL"}},
+		"public url quote host":   {map[string]string{"HUB_PUBLIC_URL": "https://hub'x.example.test"}, []string{"HUB_PUBLIC_URL"}},
+		"public url bad label":    {map[string]string{"HUB_PUBLIC_URL": "https://-hub.example.test"}, []string{"HUB_PUBLIC_URL"}},
+		"agent url odd host":      {map[string]string{"HUB_AGENT_URL": "https://hub$(id)"}, []string{"HUB_AGENT_URL"}},
 		"internal url bad":        {map[string]string{"HUB_INTERNAL_URL": "127.0.0.1:8080"}, []string{"HUB_INTERNAL_URL"}},
 		"internal url with path":  {map[string]string{"HUB_INTERNAL_URL": "http://127.0.0.1:8080/x"}, []string{"HUB_INTERNAL_URL"}},
 		"listen addr no port":     {map[string]string{"HUB_LISTEN_ADDR": "127.0.0.1"}, []string{"HUB_LISTEN_ADDR"}},
@@ -204,4 +208,13 @@ func writeCA(t *testing.T) string {
 	p := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
 	return p
+}
+
+func TestValidHost(t *testing.T) {
+	for _, h := range []string{"localhost", "hub.example.com", "hub.example.com.", "gateway", "10.0.0.5", "::1", "a-b.c1"} {
+		require.True(t, validHost(h), h)
+	}
+	for _, h := range []string{"", ".", "a..b", "-a", "a-", "hub'x", "hub$x", "hub_x", "hub x", strings.Repeat("a", 64)} {
+		require.False(t, validHost(h), h)
+	}
 }

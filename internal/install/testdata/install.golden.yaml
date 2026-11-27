@@ -1,0 +1,205 @@
+# NUS-IT GPU Cloud agent for cluster c-abcdefghij.
+# This file contains the cluster's agent token: treat it as a secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hub-system
+  labels:
+    app.kubernetes.io/name: hub-agent
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hub-workloads
+  labels:
+    app.kubernetes.io/name: hub-agent
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hub-agent
+  namespace: hub-system
+  labels:
+    app.kubernetes.io/name: hub-agent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hub-agent
+  labels:
+    app.kubernetes.io/name: hub-agent
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+  - apiGroups: [""]
+    resources: ["groups"]
+    resourceNames: ["hub:admins", "hub:operators", "hub:viewers"]
+    verbs: ["impersonate"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/version", "/api", "/apis", "/apis/*"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-agent
+  labels:
+    app.kubernetes.io/name: hub-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hub-agent
+subjects:
+  - kind: ServiceAccount
+    name: hub-agent
+    namespace: hub-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-agent-workloads
+  namespace: hub-workloads
+  labels:
+    app.kubernetes.io/name: hub-agent
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hub-agent-workloads
+  namespace: hub-workloads
+  labels:
+    app.kubernetes.io/name: hub-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hub-agent-workloads
+subjects:
+  - kind: ServiceAccount
+    name: hub-agent
+    namespace: hub-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-admins
+  labels:
+    app.kubernetes.io/name: hub-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: hub:admins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-operators
+  labels:
+    app.kubernetes.io/name: hub-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: hub:operators
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hub-viewers
+  labels:
+    app.kubernetes.io/name: hub-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: hub:viewers
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hub-agent
+  namespace: hub-system
+  labels:
+    app.kubernetes.io/name: hub-agent
+type: Opaque
+stringData:
+  HUB_URL: "https://hub.example.test"
+  HUB_CLUSTER_ID: "c-abcdefghij"
+  HUB_TOKEN: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hub-agent
+  namespace: hub-system
+  labels:
+    app.kubernetes.io/name: hub-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hub-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hub-agent
+    spec:
+      serviceAccountName: hub-agent
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: "ghcr.io/example/hub-agent:v0.0.0-test"
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: hub-agent
+          ports:
+            - name: health
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault

@@ -48,12 +48,16 @@ type testHub struct {
 	http *httptest.Server
 }
 
-func newTestHub(t *testing.T) *testHub {
+// newTestHub starts a hub on a temp-dir store. opts can change the loaded config.
+func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 	t.Helper()
 	cfg, err := config.Load(func(k string) string {
 		return map[string]string{"HUB_DATA_DIR": t.TempDir()}[k]
 	}, false)
 	require.NoError(t, err)
+	for _, o := range opts {
+		o(&cfg)
+	}
 	st, err := store.Open(context.Background(), cfg.DataDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
@@ -153,11 +157,11 @@ func TestRequestID(t *testing.T) {
 func TestAccessLogNeverLogsQueryStrings(t *testing.T) {
 	h := newTestHub(t)
 	resp := h.get(t, "/api/v1/clusters/c-aaaaaaaaaa/install.yaml?token=supersecret")
-	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 
 	logs := h.logs.String()
 	require.Contains(t, logs, `"path":"/api/v1/clusters/c-aaaaaaaaaa/install.yaml"`)
-	require.Contains(t, logs, `"status":404`)
+	require.Contains(t, logs, `"status":403`)
 	require.Contains(t, logs, `"request_id":"`+resp.Header.Get(RequestIDHeader)+`"`)
 	require.NotContains(t, logs, "supersecret")
 }

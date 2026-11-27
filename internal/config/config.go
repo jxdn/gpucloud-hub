@@ -222,7 +222,35 @@ func (l *loader) externalURL(key, raw string, allowHTTP bool) string {
 	if u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		l.fail("%s: %q must be just scheme://host[:port], with no credentials, path, query or fragment", key, raw)
 	}
+	// url.Parse accepts sub-delimiters such as ' in hosts. The URL ends up in a
+	// shell command (the install command), so allow only DNS names and IPs.
+	if !validHost(u.Hostname()) {
+		l.fail("%s: %q must have a DNS name or IP address as its host", key, raw)
+	}
 	return u.Scheme + "://" + u.Host
+}
+
+// validHost reports whether h is an IP address or a DNS name made of letters,
+// digits and hyphens in dot-separated labels (a trailing dot is allowed).
+func validHost(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(h, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // internalURL validates HUB_INTERNAL_URL: the web shell reaches the hub over

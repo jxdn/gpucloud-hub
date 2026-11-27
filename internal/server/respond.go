@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/jxdn/gpucloud-api/api"
@@ -14,6 +15,7 @@ import (
 // (validation, not_found, conflict, cluster_not_connected) come from package api.
 const (
 	codeBadRequest       = "bad_request"
+	codeForbidden        = "forbidden" // install.yaml with a missing or wrong token
 	codeMethodNotAllowed = "method_not_allowed"
 	codeTooLarge         = "request_too_large"
 	codeUnavailable      = "unavailable"
@@ -79,4 +81,16 @@ func notFound(w http.ResponseWriter, _ *http.Request) {
 
 func methodNotAllowed(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusMethodNotAllowed, codeMethodNotAllowed, "method not allowed")
+}
+
+// internalError logs err and writes a 500 that quotes the request ID. Callers
+// must never put secrets (tokens, passwords) in err.
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	id := RequestID(r.Context())
+	s.log.ErrorContext(r.Context(), "request failed",
+		slog.String("request_id", id),
+		slog.String("path", r.URL.Path),
+		slog.Any("error", err),
+	)
+	writeError(w, http.StatusInternalServerError, codeInternal, "internal error (request "+id+")")
 }

@@ -45,6 +45,39 @@ Environment variables only. The hub refuses to start on any invalid value and li
 
 Request logs never include query strings: the agent install URL carries a token.
 
+## API
+
+JSON under `/api/v1`; errors are `{"error": "...", "code": "..."}`. User authentication arrives with
+the auth tasks (AUTH-01..05); until then these routes are open.
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/api/v1/clusters` | Clusters, sorted by name |
+| `POST` | `/api/v1/clusters` | `{"name":"edge-1"}` → `201` with the cluster, its agent token (shown only here), `installUrl`, `installCommand` and `caRequired`. `409 conflict` if the name is taken |
+| `GET` | `/api/v1/clusters/{id}` | One cluster, or `404` |
+| `DELETE` | `/api/v1/clusters/{id}` | `204`. Removes the cluster and its endpoints from the hub only; see below to remove the agent |
+| `GET` | `/api/v1/clusters/{id}/install.yaml?token=` | Agent install manifest (`text/yaml`). `403` if the token is missing or wrong |
+| `GET` | `/api/v1/events?clusterId=&endpointId=&limit=` | Events, newest first. `limit` 1-500, default 100 |
+| `GET` | `/api/v1/system/ca` | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
+| `GET` | `/ca.pem` | The same CA bundle as a download (public); `404` when none is set |
+
+Connect a cluster with the `installCommand` from the create response:
+
+```bash
+curl -fsSL '<installUrl>' | kubectl apply -f -
+# with a private CA (caRequired: true), download /ca.pem first and compare
+# `shasum -a 256 gpucloud-ca.pem` with the sha256 from /api/v1/system/ca:
+curl -fsSL --cacert gpucloud-ca.pem '<installUrl>' | kubectl apply -f -
+```
+
+Deleting a cluster in the hub does not touch the cluster, and its install URL stops working. To remove
+the agent and everything it deployed (every install object carries the label
+`app.kubernetes.io/name=hub-agent`):
+
+```bash
+kubectl delete namespace,clusterrole,clusterrolebinding -l app.kubernetes.io/name=hub-agent
+```
+
 ## Development
 
 ```bash

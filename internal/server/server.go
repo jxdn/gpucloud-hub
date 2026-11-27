@@ -33,7 +33,7 @@ type Server struct {
 }
 
 // New builds the router. Routes are registered in the order of spec 09 §7.1;
-// later tasks add the API, agent, proxy and shell routes.
+// later tasks add the inference, agent, proxy and shell routes.
 func New(cfg config.Config, log *slog.Logger, st *store.Store) *Server {
 	s := &Server{cfg: cfg, log: log, store: st}
 
@@ -44,6 +44,23 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store) *Server {
 
 	r.Get("/healthz", s.healthz)
 	r.Get("/readyz", s.readyz)
+	r.Get("/ca.pem", s.caPEM) // public: needed before anyone can trust the gateway (doc 11 §2.5)
+
+	r.Route("/api/v1", func(r chi.Router) {
+		// Authenticated by the cluster's agent token in the query, not by a user (doc 10 §8).
+		r.Get("/clusters/{id}/install.yaml", s.installManifest)
+
+		// User API. AUTH-03/AUTH-05 add authentication, CSRF and per-route
+		// authorization (doc 10 §2, §8) as middleware on this group.
+		r.Group(func(r chi.Router) {
+			r.Get("/clusters", s.listClusters)
+			r.Post("/clusters", s.createCluster)
+			r.Get("/clusters/{id}", s.getCluster)
+			r.Delete("/clusters/{id}", s.deleteCluster)
+			r.Get("/events", s.listEvents)
+			r.Get("/system/ca", s.systemCAInfo)
+		})
+	})
 
 	// Everything else, API or not, is a JSON 404: the gateway serves the
 	// portal on the same origin (spec 11 §2.2), so the hub has no SPA fallback.
