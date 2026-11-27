@@ -1,0 +1,207 @@
+package config
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"log/slog"
+	"math/big"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func env(kv map[string]string) func(string) string {
+	return func(k string) string { return kv[k] }
+}
+
+func TestDefaults(t *testing.T) {
+	c, err := Load(env(nil), false)
+	require.NoError(t, err)
+	require.Equal(t, Config{
+		ListenAddr:       "127.0.0.1:8080",
+		PublicURL:        "https://localhost:8443",
+		AgentURL:         "https://localhost:8443",
+		InternalURL:      "http://127.0.0.1:8080",
+		DataDir:          "./data",
+		AgentImage:       "hub-agent:dev",
+		MockImage:        "hub-mockllm:dev",
+		ShellBinDir:      "/opt/hub-shell/bin",
+		ShellMaxSessions: 10,
+		ShellIdleTimeout: 30 * time.Minute,
+		LogLevel:         slog.LevelInfo,
+		LogFormat:        LogFormatJSON,
+	}, c)
+}
+
+func TestAllSet(t *testing.T) {
+	ca := writeCA(t)
+	c, err := Load(env(map[string]string{
+		"HUB_LISTEN_ADDR":         "0.0.0.0:9090",
+		"HUB_PUBLIC_URL":          "https://10-0-0-5.sslip.io/",
+		"HUB_AGENT_URL":           "https://10.0.0.5:443",
+		"HUB_INTERNAL_URL":        "http://127.0.0.1:9090",
+		"HUB_AGENT_CA_FILE":       ca,
+		"HUB_DATA_DIR":            "/var/lib/hub",
+		"HUB_AGENT_IMAGE":         "ghcr.io/jxdn/gpucloud-agent:v0.1.0",
+		"HUB_MOCK_IMAGE":          "ghcr.io/jxdn/gpucloud-mockllm:v0.1.0",
+		"HUB_ENABLE_MOCK_RUNTIME": "true",
+		"HUB_SHELL_BIN_DIR":       "/opt/bin",
+		"HUB_SHELL_MAX_SESSIONS":  "3",
+		"HUB_SHELL_IDLE_TIMEOUT":  "5m",
+		"LOG_LEVEL":               "DEBUG",
+		"LOG_FORMAT":              "text",
+	}), false)
+	require.NoError(t, err)
+	require.Equal(t, "0.0.0.0:9090", c.ListenAddr)
+	require.Equal(t, "https://10-0-0-5.sslip.io", c.PublicURL, "trailing slash removed")
+	require.Equal(t, "https://10.0.0.5:443", c.AgentURL)
+	require.Equal(t, "http://127.0.0.1:9090", c.InternalURL)
+	require.Equal(t, ca, c.AgentCAFile)
+	require.Contains(t, string(c.AgentCAPEM), "BEGIN CERTIFICATE")
+	require.True(t, c.EnableMockRuntime)
+	require.Equal(t, 3, c.ShellMaxSessions)
+	require.Equal(t, 5*time.Minute, c.ShellIdleTimeout)
+	require.Equal(t, slog.LevelDebug, c.LogLevel)
+	require.Equal(t, LogFormatText, c.LogFormat)
+}
+
+func TestInternalURLFollowsListenPort(t *testing.T) {
+	c, err := Load(env(map[string]string{"HUB_LISTEN_ADDR": "0.0.0.0:8081"}), false)
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:8081", c.InternalURL)
+}
+
+func TestLogFormatAuto(t *testing.T) {
+	c, err := Load(env(nil), true)
+	require.NoError(t, err)
+	require.Equal(t, LogFormatText, c.LogFormat, "text on a terminal")
+	c, err = Load(env(map[string]string{"LOG_FORMAT": "json"}), true)
+	require.NoError(t, err)
+	require.Equal(t, LogFormatJSON, c.LogFormat, "explicit value wins")
+}
+
+func TestHTTPSRequired(t *testing.T) {
+	_, err := Load(env(map[string]string{"HUB_PUBLIC_URL": "http://localhost:8080"}), false)
+	requireProblems(t, err, "HUB_PUBLIC_URL")
+	require.ErrorContains(t, err, "must use https://")
+
+	_, err = Load(env(map[string]string{"HUB_AGENT_URL": "http://gateway:8080"}), false)
+	requireProblems(t, err, "HUB_AGENT_URL")
+
+	// Tests may opt in to plain HTTP.
+	c, err := Load(env(map[string]string{
+		"HUB_PUBLIC_URL":          "http://127.0.0.1:8080",
+		"HUB_ALLOW_INSECURE_HTTP": "true",
+	}), false)
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:8080", c.PublicURL)
+	require.Equal(t, "http://127.0.0.1:8080", c.AgentURL)
+}
+
+func TestInvalidValues(t *testing.T) {
+	tests := map[string]struct {
+		env  map[string]string
+		keys []string
+	}{
+		"public url not a url":    {map[string]string{"HUB_PUBLIC_URL": "localhost:8443"}, []string{"HUB_PUBLIC_URL"}},
+		"public url other scheme": {map[string]string{"HUB_PUBLIC_URL": "ftp://hub"}, []string{"HUB_PUBLIC_URL"}},
+		"public url with path":    {map[string]string{"HUB_PUBLIC_URL": "https://hub/portal"}, []string{"HUB_PUBLIC_URL"}},
+		"public url with query":   {map[string]string{"HUB_PUBLIC_URL": "https://hub?x=1"}, []string{"HUB_PUBLIC_URL"}},
+		"public url with creds":   {map[string]string{"HUB_PUBLIC_URL": "https://u:p@hub"}, []string{"HUB_PUBLIC_URL"}},
+		"internal url bad":        {map[string]string{"HUB_INTERNAL_URL": "127.0.0.1:8080"}, []string{"HUB_INTERNAL_URL"}},
+		"internal url with path":  {map[string]string{"HUB_INTERNAL_URL": "http://127.0.0.1:8080/x"}, []string{"HUB_INTERNAL_URL"}},
+		"listen addr no port":     {map[string]string{"HUB_LISTEN_ADDR": "127.0.0.1"}, []string{"HUB_LISTEN_ADDR"}},
+		"listen addr bad port":    {map[string]string{"HUB_LISTEN_ADDR": ":99999"}, []string{"HUB_LISTEN_ADDR"}},
+		"bool":                    {map[string]string{"HUB_ENABLE_MOCK_RUNTIME": "yes please"}, []string{"HUB_ENABLE_MOCK_RUNTIME"}},
+		"int zero":                {map[string]string{"HUB_SHELL_MAX_SESSIONS": "0"}, []string{"HUB_SHELL_MAX_SESSIONS"}},
+		"int text":                {map[string]string{"HUB_SHELL_MAX_SESSIONS": "ten"}, []string{"HUB_SHELL_MAX_SESSIONS"}},
+		"duration":                {map[string]string{"HUB_SHELL_IDLE_TIMEOUT": "30"}, []string{"HUB_SHELL_IDLE_TIMEOUT"}},
+		"duration negative":       {map[string]string{"HUB_SHELL_IDLE_TIMEOUT": "-1m"}, []string{"HUB_SHELL_IDLE_TIMEOUT"}},
+		"log level":               {map[string]string{"LOG_LEVEL": "verbose"}, []string{"LOG_LEVEL"}},
+		"log format":              {map[string]string{"LOG_FORMAT": "xml"}, []string{"LOG_FORMAT"}},
+		"ca missing":              {map[string]string{"HUB_AGENT_CA_FILE": "/does/not/exist.pem"}, []string{"HUB_AGENT_CA_FILE"}},
+		"several at once": {map[string]string{
+			"HUB_PUBLIC_URL": "http://x", "LOG_LEVEL": "loud", "HUB_SHELL_MAX_SESSIONS": "-2",
+		}, []string{"HUB_SHELL_MAX_SESSIONS", "LOG_LEVEL", "HUB_PUBLIC_URL"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(env(tt.env), false)
+			requireProblems(t, err, tt.keys...)
+		})
+	}
+}
+
+func TestCAFileMustHoldOnlyCertificates(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+
+	certPEM, err := os.ReadFile(writeCA(t))
+	require.NoError(t, err)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("not really a key")})
+
+	for name, path := range map[string]string{
+		"empty":            write("empty.pem", ""),
+		"not pem":          write("junk.pem", "hello"),
+		"bad certificate":  write("bad.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}))),
+		"cert plus a key":  write("mixed.pem", string(certPEM)+string(keyPEM)),
+		"only private key": write("key.pem", string(keyPEM)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(env(map[string]string{"HUB_AGENT_CA_FILE": path}), false)
+			requireProblems(t, err, "HUB_AGENT_CA_FILE")
+		})
+	}
+
+	_, err = Load(env(map[string]string{"HUB_AGENT_CA_FILE": write("key2.pem", string(keyPEM))}), false)
+	require.ErrorContains(t, err, "served publicly", "the message explains why keys are refused")
+
+	// A bundle of two certificates is fine.
+	c, err := Load(env(map[string]string{"HUB_AGENT_CA_FILE": write("bundle.pem", string(certPEM)+string(certPEM))}), false)
+	require.NoError(t, err)
+	require.Len(t, c.AgentCAPEM, 2*len(certPEM))
+}
+
+// requireProblems checks err is a config *Error with one problem per key, in order.
+func requireProblems(t *testing.T, err error, keys ...string) {
+	t.Helper()
+	var ce *Error
+	require.True(t, errors.As(err, &ce), "want *config.Error, got %v", err)
+	require.Len(t, ce.Problems, len(keys), "problems: %q", ce.Problems)
+	for i, k := range keys {
+		require.Contains(t, ce.Problems[i], k+":")
+	}
+}
+
+// writeCA writes a self-signed CA certificate and returns its path.
+func writeCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	p := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	return p
+}

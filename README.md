@@ -10,6 +10,41 @@ Control plane for NUS-IT GPU Cloud: REST API, auth, state store, workload render
 Part of **NUS-IT GPU Cloud**: a self-hosted control plane that connects Kubernetes clusters, deploys and exposes LLM inference endpoints (OpenAI-compatible), and gives you kubectl from a web portal or CLI.
 Start at [gpucloud-platform](https://github.com/jxdn/gpucloud-platform).
 
+## Running
+
+The hub speaks plain HTTP on `HUB_LISTEN_ADDR`. It is meant to sit behind the gateway, which
+terminates TLS: HTTPS is required in every environment, including local dev.
+
+```bash
+make build
+HUB_DATA_DIR=./data ./bin/hub
+curl http://127.0.0.1:8080/healthz
+```
+
+### Configuration
+
+Environment variables only. The hub refuses to start on any invalid value and lists every problem.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `HUB_LISTEN_ADDR` | `127.0.0.1:8080` | The container image sets `0.0.0.0:8080` |
+| `HUB_PUBLIC_URL` | `https://localhost:8443` | What browsers and `hubctl` use. Must be `https://`, with no path |
+| `HUB_AGENT_URL` | `HUB_PUBLIC_URL` | What agents dial. Must be `https://` |
+| `HUB_AGENT_CA_FILE` | empty | PEM bundle agents and clients need to trust the gateway (private CA). Certificates only: a private key is refused, because this file is served publicly |
+| `HUB_ALLOW_INSECURE_HTTP` | `false` | Allows `http://` public and agent URLs. **Go tests only** |
+| `HUB_INTERNAL_URL` | `http://127.0.0.1:<port>` | Loopback URL the web shell's kubeconfig uses |
+| `HUB_DATA_DIR` | `./data` | Holds `hub.db` (SQLite). Created with mode 0700 |
+| `HUB_AGENT_IMAGE` | `hub-agent:dev` | Image in the agent install manifest |
+| `HUB_MOCK_IMAGE` | `hub-mockllm:dev` | Image for the `mock` runtime |
+| `HUB_ENABLE_MOCK_RUNTIME` | `false` | Offer the `mock` runtime (demos and CI) |
+| `HUB_SHELL_BIN_DIR` | `/opt/hub-shell/bin` | Only directory on the web shell's `PATH` |
+| `HUB_SHELL_MAX_SESSIONS` | `10` | |
+| `HUB_SHELL_IDLE_TIMEOUT` | `30m` | |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_FORMAT` | `auto` | `json`, `text`, or `auto` (text on a terminal, JSON otherwise) |
+
+Request logs never include query strings: the agent install URL carries a token.
+
 ## Development
 
 ```bash

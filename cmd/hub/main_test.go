@@ -1,0 +1,99 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"flag"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestVersion(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, run(context.Background(), []string{"--version"}, nil, &out, io.Discard, false, nil))
+	require.True(t, strings.HasPrefix(out.String(), "hub "), out.String())
+}
+
+func TestBadArgs(t *testing.T) {
+	err := run(context.Background(), []string{"--nope"}, nil, io.Discard, io.Discard, false, nil)
+	require.Error(t, err)
+	err = run(context.Background(), []string{"serve"}, nil, io.Discard, io.Discard, false, nil)
+	require.ErrorContains(t, err, "unexpected arguments")
+	err = run(context.Background(), []string{"-h"}, nil, io.Discard, io.Discard, false, nil)
+	require.ErrorIs(t, err, flag.ErrHelp)
+}
+
+func TestRefusesPlainHTTPPublicURL(t *testing.T) {
+	env := map[string]string{"HUB_DATA_DIR": t.TempDir(), "HUB_PUBLIC_URL": "http://localhost:8080"}
+	err := run(context.Background(), nil, func(k string) string { return env[k] }, io.Discard, io.Discard, false, nil)
+	require.ErrorContains(t, err, "HUB_PUBLIC_URL")
+	require.ErrorContains(t, err, "https://")
+}
+
+func TestRunServesAndStops(t *testing.T) {
+	env := map[string]string{
+		"HUB_DATA_DIR":    t.TempDir(),
+		"HUB_LISTEN_ADDR": "127.0.0.1:0",
+	}
+	logs := &syncBuffer{}
+	addrc := make(chan string, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, nil, func(k string) string { return env[k] }, io.Discard, logs, false,
+			func(addr string) { addrc <- addr })
+	}()
+
+	var addr string
+	select {
+	case addr = <-addrc:
+	case err := <-done:
+		t.Fatalf("hub exited early: %v\n%s", err, logs)
+	case <-time.After(10 * time.Second):
+		t.Fatal("hub did not start")
+	}
+
+	// No keep-alive: Go's client may pre-dial a spare connection, and Shutdown
+	// waits up to 5 s for a connection that never sent a request.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	for _, path := range []string{"/healthz", "/readyz"} {
+		resp, err := client.Get("http://" + addr + path)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode, path)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("hub did not stop")
+	}
+	require.Contains(t, logs.String(), `"msg":"hub starting"`, "JSON logs when not on a terminal")
+	require.Contains(t, logs.String(), `"msg":"hub stopped"`)
+	require.Contains(t, logs.String(), `"internal_url":"http://`+addr+`"`, "port 0 resolves to the real port")
+}
