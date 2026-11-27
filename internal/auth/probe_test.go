@@ -62,7 +62,7 @@ func TestLimiterMapIsSweptAfterFlood(t *testing.T) {
 	c := newClock()
 	l := NewLimiter(5, 30, c.Now)
 	for i := range 5000 {
-		l.Allow("x", fmt.Sprintf("2001:db8::%x", i))
+		l.Allow("x", fmt.Sprintf("2001:db8:%x::1", i)) // distinct /64s: IPv6 is keyed per /64
 	}
 	require.Len(t, l.buckets, 10000)
 	c.Advance(time.Minute)

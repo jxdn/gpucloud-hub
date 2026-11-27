@@ -48,7 +48,7 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_TOKEN_MAX_TTL` | `8760h` | Longest API token lifetime a request may ask for (at most `8760h`) |
 | `HUB_TOKEN_ALLOW_NO_EXPIRY` | `false` | Allow API tokens that never expire (`expiresIn: "0"`) |
 | `HUB_LOCAL_LOGIN_ENABLED` | `true` | `false` hides local login from the login page; refused until a directory provider exists |
-| `HUB_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs of the gateway. Only from these peers is `X-Forwarded-For` used for the client IP (events, login rate limits) |
+| `HUB_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs of the gateway. Only from these peers is `X-Forwarded-For` used for the client IP (events, login rate limits). IPv4-mapped entries (`::ffff:10.0.0.0/104`) mean their IPv4 form (`10.0.0.0/8`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `auto` | `json`, `text`, or `auto` (text on a terminal, JSON otherwise) |
 
@@ -56,8 +56,30 @@ Request logs never include query strings: the agent install URL carries a token.
 
 ## API
 
-JSON under `/api/v1`; errors are `{"error": "...", "code": "..."}`. User authentication arrives with
-the auth tasks (AUTH-01..05); until then these routes are open.
+JSON under `/api/v1`; errors are `{"error": "...", "code": "..."}`. Apart from the public routes
+below, every route needs a session cookie (`hub_session`, from login) or an API token
+(`Authorization: Bearer hub_pat_...`); cookie requests that change state also need an `Origin`
+matching `HUB_PUBLIC_URL`. Per-route roles for the cluster routes arrive with AUTH-05.
+
+Auth, tokens and users (doc 10 §11):
+
+| Method | Path | Who | Result |
+|---|---|---|---|
+| `GET` | `/api/v1/auth/providers` | public | Login providers |
+| `POST` | `/api/v1/auth/login` | public | `{"username","password"}` → `200 {"user"}` and the session cookie. `401 invalid_credentials`, `403 account_disabled`, `429 rate_limited` (5/min per user and IP, 30/min per IP; IPv6 per /64) |
+| `POST` | `/api/v1/auth/token` | public | `{"username","password","tokenName","expiresIn"}` → `201 {"token","secret"}` (default `720h`), no cookie. `403 password_change_required` until the password is changed |
+| `POST` | `/api/v1/auth/logout` | session | `204`, cookie cleared |
+| `GET` | `/api/v1/auth/me` | any | The signed-in user |
+| `POST` | `/api/v1/auth/password` | session, local user | `{"currentPassword","newPassword"}` → `204`; ends the user's other sessions. `401 invalid_credentials`, `400 validation` |
+| `GET` / `POST` | `/api/v1/tokens` | any | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once) |
+| `DELETE` | `/api/v1/tokens/{id}` | owner or admin | `204`; `404` for anyone else |
+| `GET` | `/api/v1/admin/tokens` | admin | Every user's tokens, with `userId` |
+| `GET` / `POST` | `/api/v1/users` | admin | Users / create a local user (`201` with a temporary password, shown once) |
+| `PATCH` | `/api/v1/users/{id}` | admin | `{"role"}` and/or `{"disabled"}`; both end the user's sessions. `409 last_admin` if no enabled local admin would remain |
+| `POST` | `/api/v1/users/{id}/reset-password` | admin | `{"temporaryPassword"}` once; the user must change it, sessions end |
+| `DELETE` | `/api/v1/users/{id}` | admin | `204` with their sessions and tokens. Admins may delete themselves, subject to `409 last_admin` |
+
+Clusters, events and CA:
 
 | Method | Path | Result |
 |---|---|---|

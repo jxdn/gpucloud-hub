@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- AUTH-04: auth, token and user APIs (doc 10 §11): login, token-with-password, logout, me,
+  change password, own tokens, admin token listing, user create/update/reset/delete with the
+  last-admin guard. Each writes its `auth.*` event with actor and IP. Role changes and password
+  resets end the user's sessions. Fixes: usernames over 64 bytes never become rate-limiter keys;
+  IPv6 clients are rate limited per /64; IPv4-mapped `HUB_TRUSTED_PROXIES` prefixes are unmapped;
+  the password-change gate matches chi route patterns instead of the request path; an empty
+  `Authorization` header no longer clears a valid session cookie.
 - AUTH-03: sessions (`hub_session` cookie, idle and absolute expiry), `hub_pat_` API tokens,
   `AuthenticateRequest`, CSRF Origin check for cookie requests, the forced-password-change gate,
   login rate limits (5/min per user and IP, 30/min per IP) with a failed-login delay, and

@@ -85,6 +85,7 @@ type Service struct {
 	limiter   *Limiter
 	providers []Provider
 	byID      map[string]Provider
+	local     *Local // nil if not registered; needed for password management
 }
 
 // NewService returns a Service with these providers, in login-page order.
@@ -115,6 +116,9 @@ func NewService(st *store.Store, opts Options, providers ...Provider) (*Service,
 		}
 		s.byID[p.ID()] = p
 		s.providers = append(s.providers, p)
+		if l, ok := p.(*Local); ok {
+			s.local = l
+		}
 	}
 	return s, nil
 }
@@ -141,7 +145,8 @@ func (s *Service) Providers() []api.ProviderInfo {
 // ---------- login ----------
 
 // LoginPassword checks a username and password with a password provider and
-// returns the user, with last_login_at updated. An empty providerID means the
+// returns the user, with last_login_at updated. A username longer than
+// api.MaxUsernameLen fails as invalid credentials before the per-user limit. An empty providerID means the
 // local provider. It creates no session: see CreateSession and CreateAPIToken.
 //
 // Errors (doc 10 §3.2, §8): *RateLimitError when the (username, IP) or IP
@@ -159,6 +164,14 @@ func (s *Service) LoginPassword(ctx context.Context, providerID, username, passw
 		providerID = api.ProviderLocal
 	}
 	normalised := api.NormalizeUsername(username)
+	if len(normalised) > api.MaxUsernameLen {
+		// No such user can exist. Charge only the IP's budget, so oversized
+		// names never become (username, IP) limiter keys.
+		if ok, wait := s.limiter.AllowIP(meta.IP); !ok {
+			return nil, &RateLimitError{RetryAfter: wait}
+		}
+		return nil, s.loginFailed(ctx, eventText(providerID)+":"+eventText(normalised), meta, ErrInvalidCredentials)
+	}
 	if ok, wait := s.limiter.Allow(normalised, meta.IP); !ok {
 		return nil, &RateLimitError{RetryAfter: wait}
 	}
@@ -331,24 +344,49 @@ type NewAPIToken struct {
 	Name      string
 	ExpiresIn string // as in the API: "" = default, "0" = never (if allowed)
 	Ephemeral bool   // web-shell token: hidden from listings (doc 10 §9.4)
+	Actor, IP string // for the auth.token_created event
 }
 
 // CreateAPIToken creates a token and returns it with its secret, which is
-// shown once and never stored. A duplicate name for the user is store.ErrConflict.
+// shown once and never stored. A non-ephemeral token is recorded as
+// auth.token_created in the same transaction (the event names the token, never
+// its secret). A duplicate name for the user is store.ErrConflict.
 func (s *Service) CreateAPIToken(ctx context.Context, t NewAPIToken) (store.APIToken, string, error) {
 	ttl, err := s.ResolveTokenTTL(t.ExpiresIn)
 	if err != nil {
 		return store.APIToken{}, "", err
 	}
 	secret, prefix := NewAPITokenSecret()
-	tok, err := s.store.CreateAPIToken(ctx, store.NewAPIToken{
-		ID: ids.NewAPITokenID(), UserID: t.UserID, Name: t.Name, Prefix: prefix,
-		TokenHash: HashSecret(secret), Ephemeral: t.Ephemeral, TTL: ttl,
+	var tok store.APIToken
+	err = s.store.InTx(ctx, func(tx *store.Tx) error {
+		var err error
+		tok, err = tx.CreateAPIToken(ctx, store.NewAPIToken{
+			ID: ids.NewAPITokenID(), UserID: t.UserID, Name: t.Name, Prefix: prefix,
+			TokenHash: HashSecret(secret), Ephemeral: t.Ephemeral, TTL: ttl,
+		})
+		if err != nil || t.Ephemeral {
+			return err
+		}
+		owner, err := tx.GetUser(ctx, t.UserID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.AddEvent(ctx, api.Event{
+			Type:    store.EventAuthTokenCreated,
+			Message: "token " + tokenLabel(tok) + " created for " + store.UserActor(owner.ProviderID, owner.Username),
+			Actor:   t.Actor, IP: t.IP,
+		})
+		return err
 	})
 	if err != nil {
 		return store.APIToken{}, "", fmt.Errorf("auth: create token: %w", err)
 	}
 	return tok, secret, nil
+}
+
+// tokenLabel names a token in event messages: its name and display prefix.
+func tokenLabel(t store.APIToken) string {
+	return fmt.Sprintf("%q (%s...)", eventText(t.Name), t.Prefix)
 }
 
 // ---------- request authentication ----------
@@ -448,56 +486,6 @@ func principalFor(u store.User, method string) *Principal {
 		UserID: u.ID, Username: u.Username, ProviderID: u.ProviderID, Role: u.Role,
 		MustChangePassword: u.MustChangePassword, AuthMethod: method,
 	}
-}
-
-// ---------- user state ----------
-
-// SetUserDisabled disables or enables a user. Disabling deletes all their
-// sessions in the same transaction (doc 10 §6) and is refused with
-// ErrLastAdmin if it would leave no enabled local admin (doc 10 §4.4). It
-// records auth.user_updated with the given actor and IP.
-func (s *Service) SetUserDisabled(ctx context.Context, userID string, disabled bool, actor, ip string) (store.User, error) {
-	var out store.User
-	err := s.store.InTx(ctx, func(tx *store.Tx) error {
-		u, err := tx.GetUser(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if disabled && !u.Disabled && u.ProviderID == api.ProviderLocal && u.Role == api.RoleAdmin {
-			n, err := tx.CountEnabledLocalAdmins(ctx)
-			if err != nil {
-				return err
-			}
-			if n <= 1 {
-				return ErrLastAdmin
-			}
-		}
-		verb := "enabled"
-		if disabled {
-			verb = "disabled"
-			_, err = tx.DisableUser(ctx, userID)
-		} else {
-			err = tx.SetUserDisabled(ctx, userID, false)
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.AddEvent(ctx, api.Event{
-			Type: store.EventAuthUserUpdated, Message: "user " + store.UserActor(u.ProviderID, u.Username) + " " + verb,
-			Actor: actor, IP: ip,
-		}); err != nil {
-			return err
-		}
-		out, err = tx.GetUser(ctx, userID)
-		return err
-	})
-	if errors.Is(err, ErrLastAdmin) {
-		return store.User{}, err
-	}
-	if err != nil {
-		return store.User{}, fmt.Errorf("auth: set user disabled: %w", err)
-	}
-	return out, nil
 }
 
 // ---------- helpers ----------

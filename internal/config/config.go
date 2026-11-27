@@ -236,6 +236,15 @@ func (l *loader) prefixes(key string) []netip.Prefix {
 			l.fail("%s: %q is not an IP address or CIDR prefix (example: 172.18.0.0/16)", key, item)
 			continue
 		}
+		// Client addresses are compared unmapped, so an IPv4-mapped prefix
+		// (::ffff:10.0.0.0/104) becomes the IPv4 prefix it means (10.0.0.0/8).
+		if p.Addr().Is4In6() {
+			if p.Bits() < 96 {
+				l.fail("%s: %q mixes IPv4-mapped and plain IPv6 addresses; write the IPv4 prefix instead", key, item)
+				continue
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
 		out = append(out, p.Masked())
 	}
 	return out

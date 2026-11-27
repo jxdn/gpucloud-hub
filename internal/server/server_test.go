@@ -47,12 +47,12 @@ type testHub struct {
 	srv    *Server
 	st     *store.Store
 	auth   *auth.Service
+	hasher *auth.Hasher
 	logs   *syncBuffer
 	http   *httptest.Server
 	client *http.Client // sends adminToken unless the request has its own credentials
 	admin  store.User
-	// adminToken is a bearer token for admin, so the T05 API tests can call the
-	// authenticated user API without a login route (AUTH-04).
+	// adminToken is a bearer token for admin, so API tests needn't log in.
 	adminToken string
 }
 
@@ -74,11 +74,12 @@ func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 	log := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	aopts := auth.OptionsFromConfig(cfg, log)
 	aopts.FailDelay = func(context.Context) {}
-	local := auth.NewLocal(st, auth.NewHasher(auth.Params{MemoryKiB: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}), log)
+	hasher := auth.NewHasher(auth.Params{MemoryKiB: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32})
+	local := auth.NewLocal(st, hasher, log)
 	svc, err := auth.NewService(st, aopts, local)
 	require.NoError(t, err)
 
-	h := &testHub{srv: New(cfg, log, st, svc), st: st, auth: svc, logs: logs}
+	h := &testHub{srv: New(cfg, log, st, svc), st: st, auth: svc, hasher: hasher, logs: logs}
 	h.admin = h.addUser(t, "admin", api.RoleAdmin)
 	h.adminToken = h.newToken(t, h.admin.ID, "test-admin")
 	h.http = httptest.NewServer(h.srv.Handler())
@@ -111,10 +112,24 @@ func (h *testHub) addUser(t *testing.T, username string, role api.Role) store.Us
 	return u
 }
 
+// setPassword gives a user a password and the must-change flag.
+func (h *testHub) setPassword(t *testing.T, userID, password string, mustChange bool) {
+	t.Helper()
+	hash, err := h.hasher.Hash(password)
+	require.NoError(t, err)
+	require.NoError(t, h.st.SetUserPassword(context.Background(), userID, hash, mustChange))
+}
+
 // newToken creates an API token for a user and returns its secret.
 func (h *testHub) newToken(t *testing.T, userID, name string) string {
 	t.Helper()
-	_, secret, err := h.auth.CreateAPIToken(context.Background(), auth.NewAPIToken{UserID: userID, Name: name})
+	// Straight to the store: no auth.token_created event to disturb tests
+	// that count events.
+	secret, prefix := auth.NewAPITokenSecret()
+	_, err := h.st.CreateAPIToken(context.Background(), store.NewAPIToken{
+		ID: ids.NewAPITokenID(), UserID: userID, Name: name, Prefix: prefix,
+		TokenHash: auth.HashSecret(secret), TTL: 24 * time.Hour,
+	})
 	require.NoError(t, err)
 	return secret
 }

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"math"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -46,26 +47,59 @@ func NewLimiter(perUserIP, perIP int, now func() time.Time) *Limiter {
 }
 
 // Allow records an attempt for username (normalised) from ip. When it is not
-// allowed, retryAfter says when the next attempt would be.
+// allowed, retryAfter says when the next attempt would be. IPv6 clients are
+// counted per /64 (see clientKey).
 func (l *Limiter) Allow(username, ip string) (ok bool, retryAfter time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	l.sweep(now)
+	client := clientKey(ip)
 
 	// The IP bucket first, so a flood from one address doesn't create a
 	// (username, IP) bucket for every name it tries.
-	ipB := l.bucket("ip\x00"+ip, l.perIP, now)
+	ipB := l.bucket("ip\x00"+client, l.perIP, now)
 	if ipB.tokens < 1 {
 		return false, ipB.wait()
 	}
-	userB := l.bucket("user\x00"+username+"\x00"+ip, l.perUserIP, now)
+	userB := l.bucket("user\x00"+username+"\x00"+client, l.perUserIP, now)
 	if userB.tokens < 1 {
 		return false, userB.wait()
 	}
 	ipB.tokens--
 	userB.tokens--
 	return true, 0
+}
+
+// AllowIP records an attempt that charges only the IP's budget, for attempts
+// whose username can't be valid and must not become a key.
+func (l *Limiter) AllowIP(ip string) (ok bool, retryAfter time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.sweep(now)
+	ipB := l.bucket("ip\x00"+clientKey(ip), l.perIP, now)
+	if ipB.tokens < 1 {
+		return false, ipB.wait()
+	}
+	ipB.tokens--
+	return true, 0
+}
+
+// clientKey is the limiter's key for a client address. An IPv6 client is
+// keyed by its /64: one host usually controls a whole /64, so per-address
+// buckets would let it rotate addresses past the limit. IPv4 (also when
+// IPv4-mapped) is keyed per address; anything unparsable is used as is.
+func clientKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a.String()
+	}
+	return netip.PrefixFrom(a, 64).Masked().String()
 }
 
 // bucket returns the bucket for key, refilled up to now.

@@ -83,3 +83,48 @@ func TestLimiterSweepsIdleBuckets(t *testing.T) {
 	l.Allow("y", "198.51.100.2")
 	require.Len(t, l.buckets, 4, "idle buckets are gone; recent ones stay")
 }
+
+func TestClientKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.1":            "192.0.2.1",
+		"::ffff:192.0.2.1":     "192.0.2.1",
+		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64",
+		"2001:db8:1:2::9":      "2001:db8:1:2::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"::1":                  "::/64",
+		"not-an-ip":            "not-an-ip",
+		"":                     "",
+	} {
+		require.Equal(t, want, clientKey(in), in)
+	}
+}
+
+// IPv6 clients share one budget per /64, so rotating addresses inside it
+// doesn't reset the limit; another /64 has its own.
+func TestLimiterIPv6PerSlash64(t *testing.T) {
+	c := newClock()
+	l := NewLimiter(5, 30, c.Now)
+	for i := range 5 {
+		ok, _ := l.Allow("alice", fmt.Sprintf("2001:db8:0:1::%x", i+1))
+		require.True(t, ok)
+	}
+	ok, _ := l.Allow("alice", "2001:db8:0:1:ffff::1")
+	require.False(t, ok, "same /64")
+	ok, _ = l.Allow("alice", "2001:db8:0:2::1")
+	require.True(t, ok, "another /64")
+}
+
+func TestLimiterAllowIP(t *testing.T) {
+	c := newClock()
+	l := NewLimiter(5, 3, c.Now)
+	for range 3 {
+		ok, _ := l.AllowIP("192.0.2.1")
+		require.True(t, ok)
+	}
+	ok, wait := l.AllowIP("192.0.2.1")
+	require.False(t, ok)
+	require.Positive(t, wait)
+	ok, _ = l.Allow("alice", "192.0.2.1")
+	require.False(t, ok, "AllowIP spends the same per-IP budget")
+	require.Len(t, l.buckets, 1, "and creates no per-user bucket")
+}

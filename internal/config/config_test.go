@@ -77,6 +77,22 @@ func TestAuthSettings(t *testing.T) {
 	}, c.TrustedProxies, "single addresses become /32 or /128; prefixes are masked")
 }
 
+// IPv4-mapped entries become the IPv4 addresses and prefixes they mean,
+// because client addresses are compared unmapped.
+func TestTrustedProxiesUnmapped(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"HUB_TRUSTED_PROXIES": "::ffff:10.0.0.0/104, ::ffff:192.0.2.7, ::ffff:198.51.100.0/120, ::ffff:0:0/96",
+	}), false)
+	require.NoError(t, err)
+	require.Equal(t, []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("192.0.2.7/32"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("0.0.0.0/0"),
+	}, c.TrustedProxies)
+	require.True(t, c.TrustedProxies[0].Contains(netip.MustParseAddr("10.1.2.3")))
+}
+
 func TestAllSet(t *testing.T) {
 	ca := writeCA(t)
 	c, err := Load(env(map[string]string{
@@ -206,6 +222,7 @@ func TestInvalidValues(t *testing.T) {
 		"local login off":         {map[string]string{"HUB_LOCAL_LOGIN_ENABLED": "false"}, []string{"HUB_LOCAL_LOGIN_ENABLED"}},
 		"local login not a bool":  {map[string]string{"HUB_LOCAL_LOGIN_ENABLED": "nah"}, []string{"HUB_LOCAL_LOGIN_ENABLED"}},
 		"trusted proxies":         {map[string]string{"HUB_TRUSTED_PROXIES": "10.0.0.0/8, gateway"}, []string{"HUB_TRUSTED_PROXIES"}},
+		"trusted proxies 4in6":    {map[string]string{"HUB_TRUSTED_PROXIES": "::ffff:10.0.0.0/80"}, []string{"HUB_TRUSTED_PROXIES"}},
 		"several at once": {map[string]string{
 			"HUB_PUBLIC_URL": "http://x", "LOG_LEVEL": "loud", "HUB_SHELL_MAX_SESSIONS": "-2",
 		}, []string{"HUB_SHELL_MAX_SESSIONS", "LOG_LEVEL", "HUB_PUBLIC_URL"}},

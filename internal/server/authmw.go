@@ -11,23 +11,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
+	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
-// Routes a user who must change their password may still call (doc 10 §4.3).
-// AUTH-04 registers them.
+// Routes a user who must change their password may still call (doc 10 §4.3),
+// as chi route patterns under apiPrefix.
 const (
-	routeAuthMe       = "/api/v1/auth/me"
-	routeAuthPassword = "/api/v1/auth/password"
-	routeAuthLogout   = "/api/v1/auth/logout"
+	apiPrefix         = "/api/v1"
+	routeAuthMe       = "/auth/me"
+	routeAuthPassword = "/auth/password"
+	routeAuthLogout   = "/auth/logout"
 )
 
+// passwordChangeAllowed is keyed by method and full route pattern.
 var passwordChangeAllowed = map[string]bool{
-	http.MethodGet + " " + routeAuthMe:        true,
-	http.MethodPost + " " + routeAuthPassword: true,
-	http.MethodPost + " " + routeAuthLogout:   true,
+	http.MethodGet + " " + apiPrefix + routeAuthMe:        true,
+	http.MethodPost + " " + apiPrefix + routeAuthPassword: true,
+	http.MethodPost + " " + apiPrefix + routeAuthLogout:   true,
 }
 
 // authenticate resolves the session cookie or bearer token to an
@@ -37,7 +41,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.auth.AuthenticateRequest(r)
 		if errors.Is(err, auth.ErrUnauthenticated) {
-			if _, cerr := r.Cookie(auth.SessionCookieName); cerr == nil && r.Header.Get("Authorization") == "" {
+			// Clear the cookie only when it was the credential that failed. Any
+			// Authorization header, even an empty one, means the header was
+			// judged instead, so a valid cookie must survive it.
+			if _, cerr := r.Cookie(auth.SessionCookieName); cerr == nil && len(r.Header.Values("Authorization")) == 0 {
 				http.SetCookie(w, auth.ClearSessionCookie())
 			}
 			writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated,
@@ -75,11 +82,16 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 // passwordChangeGate lets a user flagged must_change_password reach only
 // GET /auth/me, POST /auth/password and POST /auth/logout (doc 10 §4.3).
 // It applies to tokens as well as sessions: a token can't be used to dodge
-// the forced change. Runs after authenticate.
+// the forced change. Runs after authenticate, inside the router.
+//
+// It matches the chi route pattern of the handler that will run, not the
+// request path: chi routes on the escaped path (RawPath) when there is one,
+// so a path-based allowlist could approve one URL while another handler runs.
+// Without a route pattern (not inside the router) it refuses.
 func (s *Server) passwordChangeGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.PrincipalFrom(r.Context())
-		if p != nil && p.MustChangePassword && !passwordChangeAllowed[r.Method+" "+r.URL.Path] {
+		if p != nil && p.MustChangePassword && !passwordChangeAllowed[r.Method+" "+chi.RouteContext(r.Context()).RoutePattern()] {
 			writeError(w, http.StatusForbidden, api.CodePasswordChangeRequired,
 				"you must change your password before doing anything else")
 			return
@@ -107,11 +119,76 @@ func requireRole(role api.Role) func(http.Handler) http.Handler {
 	}
 }
 
+// requireSession allows the route only for session (browser) principals:
+// logout and password change (doc 10 §11). Runs after authenticate.
+func requireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := auth.PrincipalFrom(r.Context())
+		if p == nil {
+			writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, "authentication required")
+			return
+		}
+		if p.AuthMethod != auth.MethodSession {
+			writeError(w, http.StatusForbidden, api.CodeForbidden,
+				"this needs a browser session, not an API token (to revoke a token, DELETE /api/v1/tokens/{id})")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireLocalUser allows the route only for users of the local provider,
+// whose passwords the hub holds (doc 10 §11). Runs after authenticate.
+func requireLocalUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := auth.PrincipalFrom(r.Context())
+		if p == nil {
+			writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, "authentication required")
+			return
+		}
+		if p.ProviderID != api.ProviderLocal {
+			writeError(w, http.StatusForbidden, api.CodeForbidden,
+				"your password is managed by your directory, not by this hub")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// tokenOwnerOrAdmin allows DELETE /tokens/{id} for the token's owner and for
+// admins (doc 10 §7). Anyone else gets the same 404 as for a missing token,
+// so token IDs can't be probed. Runs after authenticate.
+func (s *Server) tokenOwnerOrAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := auth.PrincipalFrom(r.Context())
+		if p == nil {
+			writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, "authentication required")
+			return
+		}
+		id := chi.URLParam(r, "id")
+		tok, err := s.store.GetAPIToken(r.Context(), id)
+		switch {
+		case errors.Is(err, store.ErrNotFound), err == nil && tok.UserID != p.UserID && !auth.AtLeast(p.Role, api.RoleAdmin):
+			writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("token %q not found", id))
+		case err != nil:
+			s.internalError(w, r, err)
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
 // writeAuthError answers an auth.Service error with the status and code from
-// doc 10 §3.2, §4.4 and §8. Other errors are internal.
+// doc 10 §3.2, §4.4 and §8, plus the validation errors auth.Service returns
+// (password policy, token lifetime). Other errors are internal.
 func (s *Server) writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 	var rl *auth.RateLimitError
+	var verr *api.ValidationError
 	switch {
+	case errors.As(err, &verr):
+		writeError(w, http.StatusBadRequest, api.CodeValidation, verr.Error())
+	case errors.Is(err, auth.ErrNotLocalUser):
+		writeError(w, http.StatusConflict, api.CodeConflict, auth.ErrNotLocalUser.Error())
 	case errors.As(err, &rl):
 		secs := int((rl.RetryAfter + time.Second - 1) / time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(max(secs, 1)))

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -225,7 +226,33 @@ func TestPasswordChangeGate(t *testing.T) {
 		})
 	}
 
-	// The allowed routes (registered in AUTH-04) pass the gate.
+	// The gate matches chi route patterns, so this goes through the router:
+	// the allowed routes pass it (and then answer for themselves), the rest
+	// are refused before their handlers or role checks.
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/api/v1/auth/me", http.StatusOK},
+		{http.MethodPost, "/api/v1/auth/password", http.StatusBadRequest}, // empty body: reached the handler
+		{http.MethodGet, "/api/v1/auth/password", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/auth/me/", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/tokens", http.StatusForbidden},
+		{http.MethodPost, "/api/v1/tokens", http.StatusForbidden},
+		{http.MethodGet, "/api/v1/users", http.StatusForbidden},
+		{http.MethodDelete, "/api/v1/tokens/t-whatever", http.StatusForbidden},
+	} {
+		resp := h.send(t, tc.method, tc.path, "", "Cookie", cookie, "Origin", publicOrigin)
+		require.Equal(t, tc.want, resp.StatusCode, "%s %s", tc.method, tc.path)
+		if tc.want == http.StatusForbidden {
+			require.Equal(t, api.CodePasswordChangeRequired, readAPIError(t, resp).Code, "%s %s", tc.method, tc.path)
+		}
+	}
+	// Logout last: it ends the session.
+	resp := h.send(t, http.MethodPost, "/api/v1/auth/logout", "", "Cookie", cookie, "Origin", publicOrigin)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+
+	// Outside the router there is no route pattern: refused, not allowed.
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	gate := h.srv.passwordChangeGate(next)
 	call := func(p *auth.Principal, method, path string) int {
@@ -238,21 +265,7 @@ func TestPasswordChangeGate(t *testing.T) {
 		return w.Code
 	}
 	must := &auth.Principal{UserID: u.ID, MustChangePassword: true, AuthMethod: auth.MethodSession}
-	for _, tc := range []struct {
-		method, path string
-		want         int
-	}{
-		{http.MethodGet, "/api/v1/auth/me", http.StatusTeapot},
-		{http.MethodPost, "/api/v1/auth/password", http.StatusTeapot},
-		{http.MethodPost, "/api/v1/auth/logout", http.StatusTeapot},
-		{http.MethodPost, "/api/v1/auth/me", http.StatusForbidden},
-		{http.MethodGet, "/api/v1/auth/password", http.StatusForbidden},
-		{http.MethodGet, "/api/v1/auth/me/", http.StatusForbidden},
-		{http.MethodPost, "/api/v1/tokens", http.StatusForbidden},
-		{http.MethodGet, "/api/v1/users", http.StatusForbidden},
-	} {
-		require.Equal(t, tc.want, call(must, tc.method, tc.path), "%s %s", tc.method, tc.path)
-	}
+	require.Equal(t, http.StatusForbidden, call(must, http.MethodGet, "/api/v1/auth/me"))
 	normal := &auth.Principal{UserID: u.ID, AuthMethod: auth.MethodSession}
 	require.Equal(t, http.StatusTeapot, call(normal, http.MethodPost, "/api/v1/tokens"))
 	require.Equal(t, http.StatusTeapot, call(nil, http.MethodGet, "/api/v1/clusters"), "no principal: not the gate's business")
@@ -295,6 +308,9 @@ func TestWriteAuthError(t *testing.T) {
 		{auth.ErrLastAdmin, http.StatusConflict, api.CodeLastAdmin},
 		{auth.ErrProviderDown, http.StatusServiceUnavailable, api.CodeProviderUnavailable},
 		{&auth.RateLimitError{RetryAfter: 12 * time.Second}, http.StatusTooManyRequests, api.CodeRateLimited},
+		{fmt.Errorf("wrapped: %w", auth.ErrLastAdmin), http.StatusConflict, api.CodeLastAdmin},
+		{auth.ErrNotLocalUser, http.StatusConflict, api.CodeConflict},
+		{&api.ValidationError{Fields: []api.FieldError{{Field: "newPassword", Message: "too short"}}}, http.StatusBadRequest, api.CodeValidation},
 		{errors.New("disk on fire"), http.StatusInternalServerError, codeInternal},
 	}
 	for _, tt := range tests {
