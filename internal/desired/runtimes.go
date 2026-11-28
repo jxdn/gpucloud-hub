@@ -8,13 +8,21 @@ package desired
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jxdn/gpucloud-api/api"
 )
 
 // Pinned third-party runtime images (spec 09 §3, §8.1), by tag and digest
-// (multi-arch index). Their flags are checked against the images' --help in
-// T12; record any change in ADR 0002.
+// (multi-arch index). Their entrypoints and flags were verified in T12 against
+// the upstream sources at these exact versions (ADR 0002, "Container images");
+// re-verify and record there whenever a pin changes. Rendering sets only the
+// container args, so each image's ENTRYPOINT runs them:
+//   - vLLM: ENTRYPOINT ["vllm", "serve"] (docker/Dockerfile, target vllm-openai).
+//     The model is the first positional argument; `--model` is deprecated for
+//     `vllm serve` and hidden from its --help.
+//   - llama.cpp: ENTRYPOINT ["/app/llama-server"] (.devops/cpu.Dockerfile,
+//     target server); flags from common/arg.cpp.
 const (
 	// VLLMImage: vLLM v0.33.0, pushed 2026-11-02.
 	VLLMImage = "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e"
@@ -67,7 +75,12 @@ func NewCatalog(mockImage string) (Catalog, error) {
 			},
 			port: 8000,
 			args: func(ep api.InferenceEndpoint) ([]string, error) {
-				return []string{"--model", ep.Model, "--served-model-name", ep.Name, "--host", "0.0.0.0", "--port", "8000"}, nil
+				// `vllm serve [model_tag] [options]`: a leading "-" would be read
+				// as an option and vLLM would silently serve its default model.
+				if strings.HasPrefix(ep.Model, "-") {
+					return nil, fmt.Errorf("model %q must not start with \"-\"", ep.Model)
+				}
+				return []string{ep.Model, "--served-model-name", ep.Name, "--host", "0.0.0.0", "--port", "8000"}, nil
 			},
 			volumes: []runtimeVolume{
 				{name: "dshm", mountPath: "/dev/shm", medium: "Memory", sizeLimit: "8Gi"},

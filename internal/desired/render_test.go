@@ -153,7 +153,7 @@ func TestRenderArgs(t *testing.T) {
 		runtime string
 		want    []any
 	}{
-		{api.RuntimeVLLM, []any{"--model", "Qwen/Qwen2.5-1.5B-Instruct", "--served-model-name", "demo",
+		{api.RuntimeVLLM, []any{"Qwen/Qwen2.5-1.5B-Instruct", "--served-model-name", "demo",
 			"--host", "0.0.0.0", "--port", "8000", "--extra"}},
 		{api.RuntimeLlamaCPP, []any{"--hf-repo", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "--hf-file", "qwen2.5-0.5b-instruct-q4_k_m.gguf",
 			"--alias", "demo", "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "4096", "--extra"}},
@@ -178,6 +178,7 @@ func TestRenderErrors(t *testing.T) {
 		"malformed id":        func(e *api.InferenceEndpoint) { e.ID = "ep-NOPE" },
 		"invalid name":        func(e *api.InferenceEndpoint) { e.Name = "Not_A_Label" },
 		"empty model":         func(e *api.InferenceEndpoint) { e.Model = "" },
+		"vllm model as flag":  func(e *api.InferenceEndpoint) { e.Model = "--enforce-eager" },
 		"zero replicas":       func(e *api.InferenceEndpoint) { e.Replicas = 0 },
 		"too many replicas":   func(e *api.InferenceEndpoint) { e.Replicas = api.MaxReplicas + 1 },
 		"negative gpus":       func(e *api.InferenceEndpoint) { e.GPUs = -1 },

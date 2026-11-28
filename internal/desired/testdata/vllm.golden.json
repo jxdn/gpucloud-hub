@@ -13,7 +13,7 @@
         "hub.local/managed": "true"
       },
       "annotations": {
-        "hub.local/spec-hash": "7ccca0daec3920c0905e9e400a2e74085ef7cc7eed515f43087ca818804c453d"
+        "hub.local/spec-hash": "e23c409f84a7e4ba70380f75c912f9a0f3820e045dc737bb5263959b1082401b"
       }
     },
     "spec": {
@@ -40,7 +40,6 @@
               "name": "server",
               "image": "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e",
               "args": [
-                "--model",
                 "Qwen/Qwen2.5-1.5B-Instruct",
                 "--served-model-name",
                 "demo",
