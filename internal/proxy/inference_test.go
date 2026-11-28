@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bufio"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -87,27 +88,71 @@ func TestNewStreams(t *testing.T) {
 	require.True(t, called)
 }
 
-// A model server must not set cookies on the hub's origin.
-func TestNewStripsSetCookie(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Add("Set-Cookie", "hub_session=evil; Path=/")
-		w.Header().Add("Set-Cookie", "other=1")
-		w.Header().Set("X-Model", "tiny")
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer upstream.Close()
-
+// proxyTo returns New's proxy for testTarget, sending to upstream instead of
+// the tunnel.
+func proxyTo(upstream *httptest.Server) *httputil.ReverseProxy {
 	p := New(testTarget, http.DefaultTransport, nil, nil)
 	rewrite := p.Rewrite
 	p.Rewrite = func(pr *httputil.ProxyRequest) {
 		rewrite(pr)
 		pr.Out.URL.Host = upstream.Listener.Addr().String()
 	}
+	return p
+}
+
+// A model server must not set cookies on the hub's origin, nor run script
+// there: every response is sandboxed and never sniffed, whatever the model
+// server sent; its other headers and the body pass through.
+func TestNewHardensResponse(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Set-Cookie", "hub_session=evil; Path=/")
+		w.Header().Add("Set-Cookie", "other=1")
+		w.Header().Add("Content-Security-Policy", "script-src 'unsafe-inline'")
+		w.Header().Add("Content-Security-Policy", "default-src *")
+		w.Header().Set("X-Content-Type-Options", "")
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("X-Model", "tiny")
+		_, _ = w.Write([]byte("<script>alert(1)</script>"))
+	}))
+	defer upstream.Close()
+
 	rec := httptest.NewRecorder()
-	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ep/ep-7hd2kq9wzn/v1/models", nil))
+	proxyTo(upstream).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ep/ep-7hd2kq9wzn/", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Empty(t, rec.Header().Values("Set-Cookie"))
+	require.Equal(t, []string{"sandbox"}, rec.Header().Values("Content-Security-Policy"))
+	require.Equal(t, []string{"nosniff"}, rec.Header().Values("X-Content-Type-Options"))
 	require.Equal(t, "tiny", rec.Header().Get("X-Model"))
-	require.Equal(t, "ok", rec.Body.String())
+	require.Equal(t, "text/html", rec.Header().Get("Content-Type"))
+	require.Equal(t, "<script>alert(1)</script>", rec.Body.String())
+}
+
+// The hardening headers are part of a stream's header, sent with its first
+// flush, and don't hold the stream back.
+func TestNewHardensStreamingResponse(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: one\n\n"))
+		_ = http.NewResponseController(w).Flush()
+		<-release
+		_, _ = w.Write([]byte("data: two\n\n"))
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	front := httptest.NewServer(proxyTo(upstream))
+	defer front.Close()
+	resp, err := front.Client().Get(front.URL + "/ep/ep-7hd2kq9wzn/v1/chat/completions")
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	// The header arrived while the upstream is still blocked.
+	require.Equal(t, "sandbox", resp.Header.Get("Content-Security-Policy"))
+	require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+	require.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "data: one\n", line)
 }

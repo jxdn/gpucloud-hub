@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `/ep` responses are hardened: besides dropping `Set-Cookie`, every response (SSE streams
+  included, before the first flush) gets `Content-Security-Policy: sandbox`, replacing any the
+  model server sent, and `X-Content-Type-Options: nosniff`, so a model server's HTML on the
+  hub's origin can't run script as a signed-in visitor (`proxy.hardenResponse`).
+- Shutdown no longer waits out the grace period for agent long-polls: when the HTTP server
+  starts shutting down, open and new `GET /agent/v1/desired` polls with nothing new answer
+  `204` at once (previously they ran until the 10 s grace period ended and the agent saw EOF).
+- README: endpoint `env` values are visible to every viewer (API and the Deployment via `view`)
+  and must not hold secrets.
 - T15: status ingest. New `internal/status` package: `Ingest` applies a validated
   `POST /agent/v1/status` report in one transaction (spec 09 §9.4): cluster facts, applied
   revision, apply error (cut to 4096 bytes) and `last_seen_at`; `cluster.apply_error` only when

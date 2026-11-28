@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -210,6 +211,72 @@ func TestDesiredStopsWhenAgentDisconnects(t *testing.T) {
 		t.Fatal("handler still waiting after the agent went away")
 	}
 	require.Empty(t, rec.Body.String(), "nothing is written to a gone agent")
+}
+
+// Shutdown doesn't wait for an open long-poll: the agent gets 204 at once
+// (and polls the next hub), and Serve returns well within the grace period.
+func TestDesiredEndsWith204OnShutdown(t *testing.T) {
+	h := newTestHub(t)
+	h.srv.longPollTimeout = time.Minute
+	c := h.createCluster(t, "edge-1")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- h.srv.Serve(ctx, ln) }()
+
+	req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/agent/v1/desired?revision=1", nil)
+	require.NoError(t, err)
+	hdr := agentHeaders(c.Cluster.ID, c.Token)
+	for i := 0; i < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	polled := make(chan *http.Response, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Errorf("long-poll: %v", err)
+			close(polled)
+			return
+		}
+		_ = resp.Body.Close()
+		polled <- resp
+	}()
+	h.waitForWaiter(t, c.Cluster.ID)
+
+	start := time.Now()
+	cancel()
+	select {
+	case resp, ok := <-polled:
+		require.True(t, ok)
+		require.Equal(t, http.StatusNoContent, resp.StatusCode)
+		require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	case <-time.After(3 * time.Second):
+		t.Fatal("the long-poll was not answered on shutdown")
+	}
+	select {
+	case err := <-served:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve waited for the long-poll")
+	}
+	require.Less(t, time.Since(start), 3*time.Second)
+}
+
+// Once shutdown has started, a poll with nothing new is answered 204 at
+// once; one that is behind still gets the state.
+func TestDesiredAfterShutdownStarts(t *testing.T) {
+	h := newTestHub(t)
+	h.srv.longPollTimeout = time.Minute
+	c := h.createCluster(t, "edge-1")
+	h.srv.stopLongPolls()
+	h.srv.stopLongPolls() // idempotent
+
+	res := h.poll(t, c, "1")
+	require.Equal(t, http.StatusNoContent, res.status)
+	require.Less(t, res.took, 2*time.Second)
+	require.Equal(t, http.StatusOK, h.poll(t, c, "0").status)
 }
 
 func TestDesiredRejectsBadRevision(t *testing.T) {

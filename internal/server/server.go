@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,6 +46,8 @@ type Server struct {
 	// longPollTimeout is how long GET /agent/v1/desired waits for a change
 	// before answering 204 (spec 09 §9.2). Tests shorten it.
 	longPollTimeout time.Duration
+	stopping        chan struct{} // closed when shutdown starts: long-polls answer 204
+	stopOnce        sync.Once
 
 	shells *shell.Manager // web terminal sessions (spec 09 §10); tests replace it
 }
@@ -61,6 +64,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		catalog: catalog, notifier: notifier,
 		publicOrigin:    normaliseOrigin(cfg.PublicURL),
 		longPollTimeout: defaultLongPollTimeout,
+		stopping:        make(chan struct{}),
 	}
 	s.shells = s.newShellManager()
 
@@ -194,6 +198,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
+	// Request contexts outlive ctx so open requests can finish; long-polls
+	// would then wait out the grace period, so end them as Shutdown starts.
+	srv.RegisterOnShutdown(s.stopLongPolls)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()

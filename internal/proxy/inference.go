@@ -86,9 +86,8 @@ func HasDotSegment(p string) bool {
 // New returns a reverse proxy for one request to t through transport (the
 // cluster's tunnel). It flushes every write at once, so server-sent token
 // streams reach the client as the model generates them (spec 09 §14), and
-// passes responses through unchanged except for Set-Cookie: a model server
-// must not set cookies on the hub's origin. onError answers transport
-// failures.
+// passes responses through unchanged except for the headers hardenResponse
+// sets. onError answers transport failures.
 func New(t Target, transport http.RoundTripper, errLog *log.Logger,
 	onError func(http.ResponseWriter, *http.Request, error)) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
@@ -97,12 +96,22 @@ func New(t Target, transport http.RoundTripper, errLog *log.Logger,
 		FlushInterval:  -1,
 		ErrorLog:       errLog,
 		ErrorHandler:   onError,
-		ModifyResponse: stripSetCookie,
+		ModifyResponse: hardenResponse,
 	}
 }
 
-// stripSetCookie drops every Set-Cookie header from a model server's response.
-func stripSetCookie(resp *http.Response) error {
+// hardenResponse keeps a model server's response from acting on the hub's
+// origin. /ep accepts the session cookie and is served on the same origin as
+// the portal, so a model server's HTML (llama.cpp's built-in web UI, or a
+// swapped image) must not run script as the visitor nor set cookies there:
+// it drops Set-Cookie, replaces any Content-Security-Policy with "sandbox"
+// (a unique opaque origin, no scripts, forms or popups) and sets
+// X-Content-Type-Options: nosniff so a JSON or text body is never sniffed as
+// HTML. ReverseProxy calls it before it writes the header, so streamed (SSE)
+// responses get the same headers before their first flush.
+func hardenResponse(resp *http.Response) error {
 	resp.Header.Del("Set-Cookie")
+	resp.Header.Set("Content-Security-Policy", "sandbox")
+	resp.Header.Set("X-Content-Type-Options", "nosniff")
 	return nil
 }

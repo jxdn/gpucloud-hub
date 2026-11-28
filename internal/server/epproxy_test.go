@@ -196,6 +196,8 @@ func TestInferenceProxyStreams(t *testing.T) {
 		"Authorization", "Bearer "+h.adminToken, "Content-Type", "application/json", "Accept", "text/event-stream")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
+	require.Equal(t, "sandbox", resp.Header.Get("Content-Security-Policy"), "hardened before the first flush")
+	require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 
 	events := make(chan string)
 	go func() {
@@ -221,6 +223,29 @@ func TestInferenceProxyStreams(t *testing.T) {
 	require.Len(t, rest, 2)
 	require.Contains(t, rest[0], `"content":"lo"`)
 	require.Equal(t, "data: [DONE]", rest[1])
+}
+
+// A model server's page (llama.cpp's web UI, a swapped image) is served on
+// the hub's origin to a visitor with a session cookie: through the tunnel,
+// it comes back sandboxed, never sniffed and without its cookies.
+func TestInferenceProxyHardensResponse(t *testing.T) {
+	model := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src *")
+		w.Header().Add("Set-Cookie", auth.SessionCookieName+"=evil; Path=/")
+		_, _ = io.WriteString(w, "<script>fetch('/api/v1/users')</script>")
+	})
+	h := newEPHub(t, model)
+	h.setPhase(t, api.PhaseReady)
+	viewer := h.addUser(t, "portal-user", api.RoleViewer)
+
+	resp := h.send(t, http.MethodGet, "/ep/"+h.epID+"/", "", "Cookie", h.newSession(t, viewer.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, []string{"sandbox"}, resp.Header.Values("Content-Security-Policy"))
+	require.Equal(t, []string{"nosniff"}, resp.Header.Values("X-Content-Type-Options"))
+	require.Empty(t, resp.Header.Values("Set-Cookie"))
+	require.Equal(t, "text/html; charset=utf-8", resp.Header.Get("Content-Type"))
+	require.Equal(t, "<script>fetch('/api/v1/users')</script>", readBody(t, resp))
 }
 
 // T16 accept: unknown → 404, not Ready → 503 endpoint_not_ready with the

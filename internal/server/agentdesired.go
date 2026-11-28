@@ -29,7 +29,9 @@ const defaultLongPollTimeout = 25 * time.Second
 // has instead of waiting for the hub to catch up.
 //
 // While waiting it holds no database connection, only a notifier channel,
-// and it stops as soon as the agent disconnects (the request context).
+// and it stops as soon as the agent disconnects (the request context). When
+// the hub shuts down it answers 204 at once, so the agent polls again (and
+// reaches the next hub) instead of holding up the shutdown's grace period.
 func (s *Server) agentDesired(w http.ResponseWriter, r *http.Request) {
 	clusterID := agentCluster(r.Context())
 	have, ok := parseRevision(r.URL.Query().Get("revision"))
@@ -63,13 +65,27 @@ func (s *Server) agentDesired(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-changed: // read again: the change may be for another revision of ours
 		case <-timer.C:
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusNoContent)
+			noChange(w)
+			return
+		case <-s.stopping:
+			noChange(w)
 			return
 		case <-r.Context().Done():
 			return
 		}
 	}
+}
+
+// noChange answers a long-poll that ends without a new desired state.
+func noChange(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stopLongPolls ends every open and future long-poll with 204. Serve
+// registers it to run when the HTTP server starts shutting down.
+func (s *Server) stopLongPolls() {
+	s.stopOnce.Do(func() { close(s.stopping) })
 }
 
 // desiredState returns the cluster's desired state, or nil if its revision is

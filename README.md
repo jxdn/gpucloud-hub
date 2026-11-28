@@ -147,9 +147,14 @@ As a viewer, reads work and changes, `exec` and `port-forward` are `Forbidden` f
 Inference proxy (spec 09 §7.4, doc 10 §8): every endpoint's `url` is `{hub}/ep/{endpointId}/v1`,
 an OpenAI-compatible base URL.
 
+Endpoint `env` values are not secret: every signed-in user sees them in `GET /api/v1/inference`
+and `GET /api/v1/inference/{id}`, and every hub role can read them in the model server's
+Deployment through the kube proxy (`view` includes Deployments). Never put API keys, tokens or
+passwords in them.
+
 | Method | Path | Who | Result |
 |---|---|---|---|
-| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/ep/{endpointId}/*` | viewer, API token or session cookie | Proxied through the cluster's tunnel to the agent's `/svc/hub-workloads/inf-{name}/8000/*` with the query kept; responses pass through unchanged and stream (`FlushInterval: -1`, so SSE tokens arrive as they are generated) |
+| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/ep/{endpointId}/*` | viewer, API token or session cookie | Proxied through the cluster's tunnel to the agent's `/svc/hub-workloads/inf-{name}/8000/*` with the query kept; responses pass through (hardened, see below) and stream (`FlushInterval: -1`, so SSE tokens arrive as they are generated) |
 
 - `Authorization: Bearer hub_pat_...` (the OpenAI SDK's `api_key`) or the session cookie (the
   portal's "Try it"). Anything else is `401` in OpenAI format
@@ -162,6 +167,12 @@ an OpenAI-compatible base URL.
   segments.
 - The hub removes `Authorization`, `Cookie` and every `X-Hub-*` header; the model server never
   sees a hub credential.
+- Responses are served on the hub's own origin, where the session cookie works, so a model
+  server's page (llama.cpp's built-in web UI, or a swapped image) must not run script there.
+  The hub drops every `Set-Cookie`, replaces any `Content-Security-Policy` with
+  `Content-Security-Policy: sandbox` and sets `X-Content-Type-Options: nosniff` on every
+  response, streams included (the headers go out with the first flush). Browsers then show such
+  pages without scripts; API clients are unaffected.
 
 ```bash
 curl -N https://<hub>/ep/<endpointId>/v1/chat/completions --cacert <ca.pem> \
