@@ -21,6 +21,26 @@ HUB_DATA_DIR=./data ./bin/hub
 curl http://127.0.0.1:8080/healthz
 ```
 
+### Container image
+
+`make image` (alias `make images`) builds `gpucloud-hub:dev` for linux/amd64 and linux/arm64 with
+docker buildx; `make image-load` builds it for this machine only and loads it into the local
+Docker daemon (for `kind load` and `docker run`). Set `IMAGE_TAG` or `HUB_IMAGE` to change the tag.
+The release image is `ghcr.io/jxdn/gpucloud-hub`.
+
+- Debian bookworm-slim with bash, ca-certificates and kubectl at `/opt/hub-shell/bin/kubectl`
+  (the default `HUB_SHELL_BIN_DIR`) for the web shell. Base images and kubectl are pinned in
+  gpucloud-platform ADR 0002. The portal is not in this image; it has its own behind the gateway.
+- Runs as uid/gid 10001 with `HUB_LISTEN_ADDR=0.0.0.0:8080`, `HUB_DATA_DIR=/data` and
+  `VOLUME /data`. `HUB_INTERNAL_URL` keeps its default, `http://127.0.0.1:8080`.
+
+```bash
+make image-load
+docker run -d --name hub -p 127.0.0.1:8080:8080 -v hub-data:/data \
+  -e HUB_BOOTSTRAP_ADMIN_PASSWORD gpucloud-hub:dev   # value from your environment
+curl http://127.0.0.1:8080/readyz
+```
+
 ### Configuration
 
 Environment variables only. The hub refuses to start on any invalid value and lists every problem.
@@ -203,6 +223,8 @@ kubectl delete namespace,clusterrole,clusterrolebinding -l app.kubernetes.io/nam
 make lint    # golangci-lint
 make test    # go test -race ./...
 make build   # binaries into ./bin
+make images  # multi-arch image (buildx, linux/amd64 + linux/arm64), kept in the builder cache
+make image-load  # image for this machine, loaded into the local Docker daemon
 ```
 
 For work across repos, clone [gpucloud-platform](https://github.com/jxdn/gpucloud-platform) and run

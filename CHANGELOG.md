@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- T23: container image. `Dockerfile` (Go build → Debian bookworm-slim with bash, ca-certificates
+  and kubectl v1.37.2 at `/opt/hub-shell/bin/kubectl`), non-root uid 10001,
+  `HUB_LISTEN_ADDR=0.0.0.0:8080`, `HUB_DATA_DIR=/data`, `VOLUME /data`. `make images` builds
+  linux/amd64 + linux/arm64 with buildx; `make image-load` loads a native image into Docker.
+  `.dockerignore` allowlists the Go sources. CI builds the image for both architectures (no push).
+
 - `/ep` responses are hardened: besides dropping `Set-Cookie`, every response (SSE streams
   included, before the first flush) gets `Content-Security-Policy: sandbox`, replacing any the
   model server sent, and `X-Content-Type-Options: nosniff`, so a model server's HTML on the
