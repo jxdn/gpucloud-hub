@@ -123,16 +123,34 @@ func TestManifestParsesAsYAML(t *testing.T) {
 	require.Equal(t, "Role", dig(t, rb, "roleRef", "kind"))
 	require.Equal(t, sa, rb["subjects"])
 
-	for name, want := range map[string][2]string{
-		"hub-admins":    {"hub:admins", "cluster-admin"},
-		"hub-operators": {"hub:operators", "edit"},
-		"hub-viewers":   {"hub:viewers", "view"},
+	// Only admins are bound cluster-wide. Operators and viewers are bound in
+	// hub-workloads only, so on a shared cluster they can't reach hub-system
+	// (the agent's token) or other namespaces (doc 10 §9.3).
+	for name, want := range map[string][3]string{
+		"hub-admins":    {"hub:admins", "cluster-admin", "ClusterRoleBinding"},
+		"hub-operators": {"hub:operators", "edit", "RoleBinding"},
+		"hub-viewers":   {"hub:viewers", "view", "RoleBinding"},
 	} {
-		b := find(t, docs, "ClusterRoleBinding", name)
+		b := find(t, docs, want[2], name)
+		if want[2] == "RoleBinding" {
+			require.Equal(t, "hub-workloads", dig(t, b, "metadata", "namespace"), name)
+		}
+		require.Equal(t, "ClusterRole", dig(t, b, "roleRef", "kind"), name)
 		require.Equal(t, want[1], dig(t, b, "roleRef", "name"), name)
 		require.Equal(t, []any{map[string]any{
 			"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": want[0],
 		}}, b["subjects"], name)
+	}
+
+	// Nothing but hub-admins binds a hub group cluster-wide.
+	for _, d := range docs {
+		if d["kind"] != "ClusterRoleBinding" || dig(t, d, "metadata", "name") == "hub-admins" {
+			continue
+		}
+		subjects, _ := d["subjects"].([]any)
+		for _, s := range subjects {
+			require.NotEqual(t, "Group", dig(t, s, "kind"), "cluster-wide binding for a hub group: %v", d["metadata"])
+		}
 	}
 
 	// No binding gives the agent's ServiceAccount cluster-admin, edit or view.

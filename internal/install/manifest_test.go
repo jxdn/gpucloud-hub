@@ -94,8 +94,8 @@ func TestManifestStructure(t *testing.T) {
 		"Role/hub-agent-workloads",
 		"RoleBinding/hub-agent-workloads",
 		"ClusterRoleBinding/hub-admins",
-		"ClusterRoleBinding/hub-operators",
-		"ClusterRoleBinding/hub-viewers",
+		"RoleBinding/hub-operators",
+		"RoleBinding/hub-viewers",
 		"Secret/hub-agent",
 		"Deployment/hub-agent",
 	}, kinds)

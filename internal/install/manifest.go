@@ -113,7 +113,10 @@ var manifest = template.Must(template.New("install").
 	Parse(manifestTemplate))
 
 // manifestTemplate follows spec 09 §9.9 in order, with the RBAC of doc 10 §9.3:
-// the agent itself never gets cluster-admin.
+// the agent itself never gets cluster-admin. Only hub:admins is bound
+// cluster-wide; hub:operators (edit) and hub:viewers (view) are bound in
+// hub-workloads only, so they can't reach hub-system (the agent's token) or
+// other tenants' namespaces on a shared cluster.
 const manifestTemplate = `# NUS-IT GPU Cloud agent for cluster {{ .ClusterID }}.
 # This file contains the cluster's agent token: treat it as a secret.
 apiVersion: v1
@@ -226,9 +229,10 @@ subjects:
     name: hub:admins
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: hub-operators
+  namespace: hub-workloads
   labels:
     app.kubernetes.io/name: hub-agent
 roleRef:
@@ -241,9 +245,10 @@ subjects:
     name: hub:operators
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: hub-viewers
+  namespace: hub-workloads
   labels:
     app.kubernetes.io/name: hub-agent
 roleRef:
