@@ -414,6 +414,8 @@ func csrfTarget(t *testing.T, h *testHub, method, pattern string, ids map[string
 		path = strings.ReplaceAll(pattern, "{id}", ids["token"])
 	case strings.HasPrefix(pattern, "/api/v1/clusters/{id}"):
 		path = strings.ReplaceAll(pattern, "{id}", ids["cluster"])
+	case strings.HasPrefix(pattern, "/ep/{endpointId}"):
+		path = matrixPath(pattern) // the endpoint proxy tests use a real, Ready endpoint
 	default:
 		path = strings.ReplaceAll(pattern, "{id}", "zz-missing")
 	}
@@ -525,7 +527,9 @@ func TestProbeMustChangeGateEveryRoute(t *testing.T) {
 				continue
 			}
 			require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s %s", how, key)
-			require.Equal(t, api.CodePasswordChangeRequired, readAPIError(t, resp).Code, "%s %s", how, key)
+			if rt.method != http.MethodHead { // no body
+				require.Equal(t, api.CodePasswordChangeRequired, readAPIError(t, resp).Code, "%s %s", how, key)
+			}
 		}
 	}
 }

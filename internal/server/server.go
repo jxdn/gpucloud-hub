@@ -160,8 +160,15 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		}
 	})
 
-	// Later, outside /api/v1, with their own credentials (doc 10 §8):
-	//   T15: /ep/{endpointId}/*: bearer API token or session cookie, any role.
+	// Inference proxy: a bearer API token or the session cookie (the portal's
+	// "Try it", so CSRF applies to unsafe methods), any role, the forced
+	// password change gate (spec 09 §7.4, doc 10 §6, §8).
+	r.Route(epPrefix+"{endpointId}", func(r chi.Router) {
+		r.Use(s.epAuthenticate, s.csrf, s.passwordChangeGate, requireRole(api.RoleViewer))
+		for _, m := range epMethods {
+			r.Method(m, "/*", http.HandlerFunc(s.inferenceProxy))
+		}
+	})
 
 	// Everything else, API or not, is a JSON 404: the gateway serves the
 	// portal on the same origin (spec 11 §2.2), so the hub has no SPA fallback.

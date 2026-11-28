@@ -10,11 +10,12 @@ import (
 	"github.com/jxdn/gpucloud-api/ids"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
+	"github.com/jxdn/gpucloud-hub/internal/proxy"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
 // epPrefix is where the inference proxy serves endpoints (spec 09 §7.4).
-const epPrefix = "/ep/"
+const epPrefix = proxy.EndpointPrefix
 
 // listRuntimes handles GET /api/v1/runtimes: the runtimes users may deploy,
 // without "mock" unless HUB_ENABLE_MOCK_RUNTIME is true (spec 09 §7.1, §8.1).

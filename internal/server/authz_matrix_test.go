@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -24,13 +25,14 @@ const (
 	agentAuth                 // the cluster's agent token as a bearer plus X-Hub-Cluster-ID; user credentials don't count
 	sessionOnly               // any role, but only with a browser session
 	tokenOnly                 // any role, but only with a bearer API token; others get 401 as a Kubernetes Status
+	inference                 // any role, session or token; anonymous callers get 401 in OpenAI format
 	viewer                    // at least this role, session or token
 	operator
 	admin
 )
 
 func (a access) String() string {
-	return [...]string{"public", "agent token", "agent auth", "session only", "token only", "viewer", "operator", "admin"}[a]
+	return [...]string{"public", "agent token", "agent auth", "session only", "token only", "inference", "viewer", "operator", "admin"}[a]
 }
 
 // routeMatrix is the authorization table for every route the hub registers.
@@ -50,7 +52,16 @@ func k8sRoutes() []route {
 	return out
 }
 
-var routeMatrix = append([]route{
+// epRoutes are the inference proxy's methods (epMethods) on /ep/{endpointId}/*.
+func epRoutes() []route {
+	var out []route
+	for _, m := range epMethods {
+		out = append(out, route{m, "/ep/{endpointId}/*", inference})
+	}
+	return out
+}
+
+var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/healthz", public},
 	{http.MethodGet, "/readyz", public},
 	{http.MethodGet, "/ca.pem", public},
@@ -89,11 +100,11 @@ var routeMatrix = append([]route{
 	{http.MethodGet, "/agent/v1/tunnel", agentAuth},
 	{http.MethodGet, "/agent/v1/desired", agentAuth},
 	{http.MethodPost, "/agent/v1/status", agentAuth},
-}, k8sRoutes()...)
+}, k8sRoutes(), epRoutes())
 
 // matrixPath fills a route pattern with IDs that don't exist.
 func matrixPath(pattern string) string {
-	return strings.NewReplacer("{id}", "zz-missing", "{clusterId}", "zz-missing", "*", "api/v1/pods").Replace(pattern)
+	return strings.NewReplacer("{id}", "zz-missing", "{clusterId}", "zz-missing", "{endpointId}", "zz-missing", "*", "api/v1/pods").Replace(pattern)
 }
 
 func readK8sStatus(t *testing.T, resp *http.Response) k8sStatus {
@@ -171,6 +182,8 @@ func TestAuthzMatrix(t *testing.T) {
 						require.Equal(t, "Status", st.Kind)
 						require.Equal(t, "Unauthorized", st.Reason)
 						require.Equal(t, http.StatusUnauthorized, st.Code)
+					case rt.access == inference:
+						require.Equal(t, "invalid_api_key", readOpenAIError(t, resp).Error.Code)
 					default:
 						require.Equal(t, api.CodeUnauthenticated, readAPIError(t, resp).Code)
 					}
@@ -204,6 +217,8 @@ func expectedOutcome(a access, c caller) string {
 		return "allowed" // any role; Kubernetes RBAC decides after impersonation
 	case c.role == "":
 		return "401"
+	case a == inference:
+		return "allowed" // any role; the portal's "Try it" uses the session (doc 10 §8)
 	case a == sessionOnly && c.method != auth.MethodSession:
 		return "403"
 	case a == sessionOnly:

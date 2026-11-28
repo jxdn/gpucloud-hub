@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- T16: inference proxy `ANY /ep/{endpointId}/*` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS)
+  in the new `internal/proxy` package. A bearer API token or the session cookie, any role:
+  anything else is `401` in OpenAI error format; the CSRF Origin rule applies to cookie requests
+  with unsafe methods, and the password-change gate applies. `404` for an unknown or deleting
+  endpoint, `503 endpoint_not_ready` unless the phase is `Ready`, `503 cluster_not_connected`
+  without a tunnel, `502 bad_gateway` on agent errors, `400` for dot segments. The path maps to
+  the agent's `/svc/hub-workloads/inf-{name}/8000/*` with the query and escaping kept;
+  `Authorization`, `Cookie` and `X-Hub-*` are stripped; SSE streams unbuffered
+  (`FlushInterval: -1`). The authorization matrix gains an `inference` access level.
 - T08 / AUTH-06: kube proxy `ANY /k8s/{clusterId}/*` (GET, HEAD, POST, PUT, PATCH, DELETE,
   OPTIONS). Bearer API tokens only: anything else is `401` as a Kubernetes `Status`; the
   password-change gate and `viewer` role apply, CSRF doesn't. `404` for an unknown cluster,

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -116,6 +117,11 @@ func (s *Server) k8sProxy(w http.ResponseWriter, r *http.Request) {
 		FlushInterval: -1, // watch and logs -f must stream (spec 09 §14)
 		ErrorLog:      slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// Log the cause only: a *url.Error would carry the query string.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				err = uerr.Err
+			}
 			s.log.WarnContext(r.Context(), "kube proxy failed",
 				slog.String("request_id", RequestID(r.Context())), slog.String("cluster_id", id), slog.Any("error", err))
 			writeError(w, http.StatusBadGateway, codeBadGateway, fmt.Sprintf("cluster %q did not answer: %v", id, err))

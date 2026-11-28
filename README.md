@@ -144,6 +144,31 @@ hubctl kubectl edge-1 -- -n hub-workloads port-forward svc/<service> 8080:<port>
 Then `GET /api/v1/events?type=k8s.request` (admin) lists the `exec` and `port-forward` calls.
 As a viewer, reads work and changes, `exec` and `port-forward` are `Forbidden` from the cluster.
 
+Inference proxy (spec 09 §7.4, doc 10 §8): every endpoint's `url` is `{hub}/ep/{endpointId}/v1`,
+an OpenAI-compatible base URL.
+
+| Method | Path | Who | Result |
+|---|---|---|---|
+| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/ep/{endpointId}/*` | viewer, API token or session cookie | Proxied through the cluster's tunnel to the agent's `/svc/hub-workloads/inf-{name}/8000/*` with the query kept; responses pass through unchanged and stream (`FlushInterval: -1`, so SSE tokens arrive as they are generated) |
+
+- `Authorization: Bearer hub_pat_...` (the OpenAI SDK's `api_key`) or the session cookie (the
+  portal's "Try it"). Anything else is `401` in OpenAI format
+  (`{"error":{"message":"...","type":"invalid_request_error","code":"invalid_api_key"}}`); a stale
+  cookie is cleared. With the cookie, `POST`, `PUT`, `PATCH` and `DELETE` need our `Origin` (or
+  `Sec-Fetch-Site: same-origin`), else `403 csrf`. The password-change gate applies.
+- `404 not_found` for an unknown or deleting endpoint, `503 endpoint_not_ready` (with the phase)
+  unless it is `Ready`, `503 cluster_not_connected` when its agent has no tunnel, `502
+  bad_gateway` when the agent doesn't answer, `400 bad_request` for a path with `.` or `..`
+  segments.
+- The hub removes `Authorization`, `Cookie` and every `X-Hub-*` header; the model server never
+  sees a hub credential.
+
+```bash
+curl -N https://<hub>/ep/<endpointId>/v1/chat/completions --cacert <ca.pem> \
+  -H "Authorization: Bearer $HUB_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"model":"<name>","stream":true,"messages":[{"role":"user","content":"Hello"}]}'
+```
+
 Connect a cluster with the `installCommand` from the create response:
 
 ```bash
