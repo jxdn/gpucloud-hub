@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/tunnel"
+	"github.com/jxdn/gpucloud-api/version"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
@@ -50,6 +51,11 @@ type Server struct {
 	stopOnce        sync.Once
 
 	shells *shell.Manager // web terminal sessions (spec 09 §10); tests replace it
+
+	// apiVersion is the gpucloud-api version the hub was built with
+	// (version.APIVersion; "" when unknown), compared with each agent's for
+	// the version skew warning (doc 11 §5). Tests set it.
+	apiVersion string
 }
 
 // New builds the router. Routes are registered in the order of spec 09 §7.1;
@@ -65,6 +71,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		publicOrigin:    normaliseOrigin(cfg.PublicURL),
 		longPollTimeout: defaultLongPollTimeout,
 		stopping:        make(chan struct{}),
+		apiVersion:      version.APIVersion(),
 	}
 	s.shells = s.newShellManager()
 

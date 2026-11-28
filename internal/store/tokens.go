@@ -111,6 +111,19 @@ func (o ops) ListAPITokens(ctx context.Context, userID string) ([]APIToken, erro
 	return out, rows.Err()
 }
 
+// CountActiveAPITokens returns how many non-ephemeral, unexpired tokens the
+// user holds (the per-user cap, doc 10 §7).
+func (o ops) CountActiveAPITokens(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := o.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens
+		WHERE user_id = ? AND ephemeral = 0 AND (expires_at IS NULL OR expires_at > ?)`,
+		userID, formatTime(o.now())).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("store: count tokens of %s: %w", userID, err)
+	}
+	return n, nil
+}
+
 // TouchAPIToken sets last_used_at to now, but only if it is unset or at least
 // TouchInterval old. It reports whether it wrote.
 func (o ops) TouchAPIToken(ctx context.Context, id string) (bool, error) {

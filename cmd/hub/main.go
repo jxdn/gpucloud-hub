@@ -120,6 +120,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 	log.Info("hub starting",
 		slog.String("version", version.String()),
+		slog.String("api_version", version.APIVersion()), // "" for workspace builds
 		slog.String("listen", ln.Addr().String()),
 		slog.String("public_url", cfg.PublicURL),
 		slog.String("agent_url", cfg.AgentURL),

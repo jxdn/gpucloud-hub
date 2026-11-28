@@ -95,7 +95,7 @@ func TestMigrationUpgrade0001To0002(t *testing.T) {
 		versions = append(versions, v)
 	}
 	require.NoError(t, rows.Close())
-	require.Equal(t, []int{1, 2}, versions)
+	require.Equal(t, []int{1, 2, 3}, versions)
 
 	c, err := s.GetClusterByName(ctx, "edge-1")
 	require.NoError(t, err)

@@ -34,6 +34,17 @@ func startFakeAgent(t *testing.T, h *testHub, clusterID, token string) *fakeAgen
 // startFakeAgentWith also serves extra (if not nil) for every path but /healthz.
 func startFakeAgentWith(t *testing.T, h *testHub, clusterID, token string, extra http.Handler) *fakeAgent {
 	t.Helper()
+	return startFakeAgentFull(t, h, clusterID, token, extra, "")
+}
+
+// startFakeAgentAPI also sends apiVersion as the agent's gpucloud-api version.
+func startFakeAgentAPI(t *testing.T, h *testHub, clusterID, token, apiVersion string) *fakeAgent {
+	t.Helper()
+	return startFakeAgentFull(t, h, clusterID, token, nil, apiVersion)
+}
+
+func startFakeAgentFull(t *testing.T, h *testHub, clusterID, token string, extra http.Handler, apiVersion string) *fakeAgent {
+	t.Helper()
 	a := &fakeAgent{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "agent ok") })
@@ -44,6 +55,9 @@ func startFakeAgentWith(t *testing.T, h *testHub, clusterID, token string, extra
 	hdr.Set("Authorization", "Bearer "+token)
 	hdr.Set(tunnel.HeaderClusterID, clusterID)
 	hdr.Set(tunnel.HeaderAgentVersion, "v0.3.0-test")
+	if apiVersion != "" {
+		hdr.Set(tunnel.HeaderAPIVersion, apiVersion)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

@@ -22,7 +22,15 @@ import (
 var (
 	ErrUnauthenticated = errors.New("authentication required")                                                        // 401 unauthenticated
 	ErrLastAdmin       = errors.New("this change would leave no enabled local admin; enable or create another first") // 409 last_admin
+	// ErrTokenLimit: the user already holds MaxActiveTokensPerUser active tokens (409 conflict).
+	ErrTokenLimit = fmt.Errorf("you already have %d active API tokens, the most one user may hold; revoke an old token first",
+		MaxActiveTokensPerUser)
 )
+
+// MaxActiveTokensPerUser caps the API tokens one user may hold at once:
+// non-ephemeral and unexpired (doc 10 §7). Ephemeral web-shell tokens don't
+// count and aren't capped; expired tokens don't count.
+const MaxActiveTokensPerUser = 50
 
 // RateLimitError means too many login attempts (429 rate_limited, doc 10 §8).
 type RateLimitError struct {
@@ -350,7 +358,10 @@ type NewAPIToken struct {
 // CreateAPIToken creates a token and returns it with its secret, which is
 // shown once and never stored. A non-ephemeral token is recorded as
 // auth.token_created in the same transaction (the event names the token, never
-// its secret). A duplicate name for the user is store.ErrConflict.
+// its secret). A duplicate name for the user is store.ErrConflict. A
+// non-ephemeral token beyond MaxActiveTokensPerUser is ErrTokenLimit; the
+// count and the insert share the transaction, so concurrent requests can't
+// overshoot.
 func (s *Service) CreateAPIToken(ctx context.Context, t NewAPIToken) (store.APIToken, string, error) {
 	ttl, err := s.ResolveTokenTTL(t.ExpiresIn)
 	if err != nil {
@@ -359,6 +370,15 @@ func (s *Service) CreateAPIToken(ctx context.Context, t NewAPIToken) (store.APIT
 	secret, prefix := NewAPITokenSecret()
 	var tok store.APIToken
 	err = s.store.InTx(ctx, func(tx *store.Tx) error {
+		if !t.Ephemeral {
+			n, err := tx.CountActiveAPITokens(ctx, t.UserID)
+			if err != nil {
+				return err
+			}
+			if n >= MaxActiveTokensPerUser {
+				return ErrTokenLimit
+			}
+		}
 		var err error
 		tok, err = tx.CreateAPIToken(ctx, store.NewAPIToken{
 			ID: ids.NewAPITokenID(), UserID: t.UserID, Name: t.Name, Prefix: prefix,

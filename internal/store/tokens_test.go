@@ -184,3 +184,40 @@ func TestTouchAndDeleteToken(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, wrote)
 }
+
+// CountActiveAPITokens counts one user's non-ephemeral, unexpired tokens.
+func TestCountActiveAPITokens(t *testing.T) {
+	s, clock := openManual(t)
+	ctx := context.Background()
+	alice := mustUser(t, s, api.ProviderLocal, "alice", api.RoleViewer)
+	bob := mustUser(t, s, api.ProviderLocal, "bob", api.RoleViewer)
+	count := func(userID string) int {
+		t.Helper()
+		n, err := s.CountActiveAPITokens(ctx, userID)
+		require.NoError(t, err)
+		return n
+	}
+	require.Zero(t, count(alice.ID))
+
+	for _, in := range []NewAPIToken{
+		newTestToken(alice.ID, "short", "hub_pat_short", time.Hour),
+		newTestToken(alice.ID, "long", "hub_pat_long", 24*time.Hour),
+		newTestToken(alice.ID, "forever", "hub_pat_forever", 0),
+		newTestToken(bob.ID, "bob", "hub_pat_bob", time.Hour),
+	} {
+		_, err := s.CreateAPIToken(ctx, in)
+		require.NoError(t, err)
+	}
+	shell := newTestToken(alice.ID, "web-shell-x", "hub_pat_shell", time.Hour)
+	shell.Ephemeral = true
+	_, err := s.CreateAPIToken(ctx, shell)
+	require.NoError(t, err)
+
+	require.Equal(t, 3, count(alice.ID), "the ephemeral token doesn't count")
+	require.Equal(t, 1, count(bob.ID))
+	clock.Advance(time.Hour)
+	require.Equal(t, 2, count(alice.ID), "an expired token doesn't count")
+	clock.Advance(24 * time.Hour)
+	require.Equal(t, 1, count(alice.ID), "a token without expiry always counts")
+	require.Zero(t, count("u-zzzzzzzzzz"))
+}

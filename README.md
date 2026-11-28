@@ -92,17 +92,22 @@ Auth, tokens and users (doc 10 §11):
 |---|---|---|---|
 | `GET` | `/api/v1/auth/providers` | public | Login providers |
 | `POST` | `/api/v1/auth/login` | public | `{"username","password"}` → `200 {"user"}` and the session cookie. `401 invalid_credentials`, `403 account_disabled`, `429 rate_limited` (5/min per user and IP, 30/min per IP; IPv6 per /64) |
-| `POST` | `/api/v1/auth/token` | public | `{"username","password","tokenName","expiresIn"}` → `201 {"token","secret"}` (default `720h`), no cookie. `403 password_change_required` until the password is changed |
+| `POST` | `/api/v1/auth/token` | public | `{"username","password","tokenName","expiresIn"}` → `201 {"token","secret"}` (default `720h`), no cookie. `403 password_change_required` until the password is changed; `409 conflict` at the token cap (below) |
 | `POST` | `/api/v1/auth/logout` | viewer, session | `204`, cookie cleared |
 | `GET` | `/api/v1/auth/me` | viewer | The signed-in user |
 | `POST` | `/api/v1/auth/password` | viewer, session, local user | `{"currentPassword","newPassword"}` → `204`; ends the user's other sessions. `401 invalid_credentials`, `400 validation` |
-| `GET` / `POST` | `/api/v1/tokens` | viewer | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once) |
+| `GET` / `POST` | `/api/v1/tokens` | viewer | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once). `409 conflict` for a duplicate name or at the token cap |
 | `DELETE` | `/api/v1/tokens/{id}` | viewer: owner or admin | `204`; `404` for anyone else |
 | `GET` | `/api/v1/admin/tokens` | admin | Every user's tokens, with `userId` |
 | `GET` / `POST` | `/api/v1/users` | admin | Users / create a local user (`201` with a temporary password, shown once) |
 | `PATCH` | `/api/v1/users/{id}` | admin | `{"role"}` and/or `{"disabled"}`; both end the user's sessions. `409 last_admin` if no enabled local admin would remain |
 | `POST` | `/api/v1/users/{id}/reset-password` | admin | `{"temporaryPassword"}` once; the user must change it, sessions end |
 | `DELETE` | `/api/v1/users/{id}` | admin | `204` with their sessions and tokens. Admins may delete themselves, subject to `409 last_admin` |
+
+Token cap (doc 10 §7): one user may hold at most 50 active API tokens (non-ephemeral and
+unexpired; `auth.MaxActiveTokensPerUser`). One more, from `POST /api/v1/tokens` or `hubctl login`,
+gets `409 conflict` with "revoke an old token first". Web-shell tokens and expired tokens don't
+count, and revoking a token frees its slot at once.
 
 Clusters, events and CA:
 
@@ -122,6 +127,14 @@ Agent API (spec 09 §7.1, §9), used only by the in-cluster agent. Every route n
 token's SHA-256 with the stored hash in constant time. User sessions and API tokens don't count.
 A missing or wrong token, a wrong or unknown cluster ID, and a deleted cluster all get the same
 `401 unauthenticated`, for unknown paths too. The token is never logged.
+
+Version skew (doc 11 §5): hub and agent must be built with the same gpucloud-api minor version.
+Agents send theirs in `X-Hub-API-Version` on the tunnel and on status and desired-state requests.
+When it differs from the hub's on tunnel connect or a status report, the hub logs a warning and
+records a `cluster.version_skew` event (actor `agent:<clusterId>`, visible to viewers), but keeps
+the agent connected. The event is written once per change of skew, not per report, and survives
+hub restarts (stored per cluster). Workspace builds of either side (`(devel)`) and agents built
+before gpucloud-api v0.6.0 have no known version and are never flagged.
 
 | Method | Path | Who | Result |
 |---|---|---|---|

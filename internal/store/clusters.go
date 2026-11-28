@@ -132,6 +132,22 @@ func (o ops) UpdateClusterFacts(ctx context.Context, id string, f ClusterFacts) 
 	return expectOne(res, "cluster", id)
 }
 
+// SetVersionSkew stores the cluster's gpucloud-api version skew (doc 11 §5;
+// "" = none or unknown) and reports whether it differs from the stored one.
+// A cluster that no longer exists reports no change.
+func (o ops) SetVersionSkew(ctx context.Context, id, skew string) (changed bool, err error) {
+	res, err := o.db.ExecContext(ctx,
+		`UPDATE clusters SET version_skew = ? WHERE id = ? AND version_skew != ?`, skew, id, skew)
+	if err != nil {
+		return false, fmt.Errorf("store: set cluster %s version skew: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: set cluster %s version skew: %w", id, err)
+	}
+	return n > 0, nil
+}
+
 // DesiredRevision returns the cluster's current desired-state revision.
 func (o ops) DesiredRevision(ctx context.Context, clusterID string) (int64, error) {
 	var rev int64

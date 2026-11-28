@@ -12,6 +12,7 @@ import (
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/tunnel"
 
+	"github.com/jxdn/gpucloud-hub/internal/status"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
@@ -29,6 +30,7 @@ const (
 func (s *Server) agentTunnel(w http.ResponseWriter, r *http.Request) {
 	clusterID := agentCluster(r.Context())
 	version := cleanVersion(r.Header.Get(tunnel.HeaderAgentVersion))
+	apiVersion := cleanVersion(r.Header.Get(tunnel.HeaderAPIVersion))
 	ip := s.clientIP(r)
 	log := s.log.With(slog.String("cluster_id", clusterID), slog.String("request_id", RequestID(r.Context())))
 
@@ -40,7 +42,9 @@ func (s *Server) agentTunnel(w http.ResponseWriter, r *http.Request) {
 	s.tunnels.Put(clusterID, sess, func() {
 		s.recordTunnel(r.Context(), log, clusterID, api.ClusterConnected, ip, version)
 	})
-	log.Info("agent tunnel open", slog.String("agent_version", version), slog.String("remote", ip))
+	log.Info("agent tunnel open", slog.String("agent_version", version), slog.String("api_version", apiVersion),
+		slog.String("remote", ip))
+	s.checkVersionSkew(r.Context(), log, clusterID, ip, apiVersion)
 
 	<-sess.Done()
 
@@ -87,6 +91,27 @@ func (s *Server) recordTunnel(ctx context.Context, log *slog.Logger, clusterID s
 		log.Debug("cluster deleted; status not recorded", slog.String("status", string(status)))
 	case err != nil:
 		log.Error("recording tunnel status failed", slog.String("status", string(status)), slog.Any("error", err))
+	}
+}
+
+// checkVersionSkew compares the agent's gpucloud-api version with the hub's
+// (doc 11 §5) and, when the skew changed, logs it; status.RecordVersionSkew
+// writes the cluster.version_skew event. A skew never refuses the agent.
+// Called on tunnel connect and on every status report.
+func (s *Server) checkVersionSkew(ctx context.Context, log *slog.Logger, clusterID, ip, agentAPI string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tunnelStatusTimeout)
+	defer cancel()
+	sk, err := status.RecordVersionSkew(ctx, s.store, clusterID, ip, s.apiVersion, agentAPI)
+	switch {
+	case err != nil:
+		log.Error("recording version skew failed", slog.Any("error", err))
+	case !sk.Changed:
+	case sk.Message != "":
+		log.Warn("hub and agent gpucloud-api minor versions differ; the agent stays connected",
+			slog.String("hub_api_version", s.apiVersion), slog.String("agent_api_version", agentAPI))
+	default:
+		log.Info("hub and agent gpucloud-api versions no longer skewed",
+			slog.String("hub_api_version", s.apiVersion), slog.String("agent_api_version", agentAPI))
 	}
 }
 

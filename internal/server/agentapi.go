@@ -100,6 +100,8 @@ func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		s.checkVersionSkew(r.Context(), s.log.With(slog.String("cluster_id", clusterID)), clusterID, s.clientIP(r),
+			cleanVersion(r.Header.Get(tunnel.HeaderAPIVersion)))
 		if res.PhaseChanges > 0 || len(res.Deleted) > 0 {
 			s.log.Info("agent status ingested", slog.String("cluster_id", clusterID),
 				slog.Int("phase_changes", res.PhaseChanges), slog.Any("deleted_endpoints", res.Deleted))

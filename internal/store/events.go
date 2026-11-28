@@ -16,6 +16,7 @@ const (
 	EventClusterDisconnected     = "cluster.disconnected"
 	EventClusterDeleted          = "cluster.deleted"
 	EventClusterApplyError       = "cluster.apply_error"
+	EventClusterVersionSkew      = "cluster.version_skew" // doc 11 §5: hub and agent gpucloud-api minor versions differ
 	EventEndpointCreated         = "endpoint.created"
 	EventEndpointPhaseChanged    = "endpoint.phase_changed"
 	EventEndpointDeleteRequested = "endpoint.delete_requested"

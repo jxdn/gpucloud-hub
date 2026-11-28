@@ -163,3 +163,33 @@ func TestDisconnectAll(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n)
 }
+
+// SetVersionSkew reports a change only when the stored skew differs (doc 11 §5).
+func TestSetVersionSkew(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a, b := mustCluster(t, f.s, "edge-1"), mustCluster(t, f.s, "edge-2")
+
+	changed, err := f.s.SetVersionSkew(ctx, a.ID, "")
+	require.NoError(t, err)
+	require.False(t, changed, "new clusters start with no skew")
+
+	changed, err = f.s.SetVersionSkew(ctx, a.ID, "agent v0.5.0, hub v0.6.0")
+	require.NoError(t, err)
+	require.True(t, changed)
+	changed, err = f.s.SetVersionSkew(ctx, a.ID, "agent v0.5.0, hub v0.6.0")
+	require.NoError(t, err)
+	require.False(t, changed)
+
+	changed, err = f.s.SetVersionSkew(ctx, b.ID, "")
+	require.NoError(t, err)
+	require.False(t, changed, "each cluster has its own skew")
+
+	changed, err = f.s.SetVersionSkew(ctx, a.ID, "")
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	changed, err = f.s.SetVersionSkew(ctx, "c-zzzzzzzzzz", "x")
+	require.NoError(t, err)
+	require.False(t, changed, "an unknown cluster is no change")
+}

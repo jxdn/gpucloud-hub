@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Per-user API token cap (doc 10 §7, open item from AUTH-05): at most
+  `auth.MaxActiveTokensPerUser` (50) non-ephemeral, unexpired tokens per user. Over the cap,
+  `POST /api/v1/tokens` and `POST /api/v1/auth/token` answer `409 conflict` ("revoke an old token
+  first", `auth.ErrTokenLimit`) and record nothing. The count and the insert share one
+  transaction. Web-shell tokens and expired tokens don't count. New `store.CountActiveAPITokens`.
+- Version skew warning (doc 11 §5): on tunnel connect and on every status report the hub
+  compares the agent's `X-Hub-API-Version` (gpucloud-api v0.6.0 `tunnel.HeaderAPIVersion`) with
+  its own gpucloud-api version (`version.APIVersion()`). Different minor versions log a warning
+  and record `cluster.version_skew` (actor `agent:<clusterId>`, in the non-admin `cluster.*`
+  allowlist); the agent stays connected. Migration `0003_version_skew.sql` adds
+  `clusters.version_skew`, so the event is written once per change of skew, not every 15 s and
+  not again after a hub restart (`store.SetVersionSkew`, `status.RecordVersionSkew`). Unknown
+  versions (workspace builds, older agents) are never flagged.
+
 - T23: container image. `Dockerfile` (Go build → Debian bookworm-slim with bash, ca-certificates
   and kubectl v1.37.2 at `/opt/hub-shell/bin/kubectl`), non-root uid 10001,
   `HUB_LISTEN_ADDR=0.0.0.0:8080`, `HUB_DATA_DIR=/data`, `VOLUME /data`. `make images` builds

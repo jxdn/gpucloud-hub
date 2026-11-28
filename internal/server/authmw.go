@@ -250,6 +250,8 @@ func (s *Server) writeAuthError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusForbidden, api.CodeAccountDisabled, "your account is disabled; ask an administrator")
 	case errors.Is(err, auth.ErrNoAccess):
 		writeError(w, http.StatusForbidden, api.CodeNoAccess, auth.ErrNoAccess.Error())
+	case errors.Is(err, auth.ErrTokenLimit):
+		writeError(w, http.StatusConflict, api.CodeConflict, auth.ErrTokenLimit.Error())
 	case errors.Is(err, auth.ErrLastAdmin):
 		writeError(w, http.StatusConflict, api.CodeLastAdmin, auth.ErrLastAdmin.Error())
 	case errors.Is(err, auth.ErrProviderDown):
