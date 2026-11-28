@@ -64,10 +64,10 @@ func TestRewriteK8s(t *testing.T) {
 }
 
 func TestKubeIdentity(t *testing.T) {
-	require.Equal(t, "hub:admins", kubeGroup(api.RoleAdmin))
-	require.Equal(t, "hub:operators", kubeGroup(api.RoleOperator))
-	require.Equal(t, "hub:viewers", kubeGroup(api.RoleViewer))
-	require.Equal(t, "hub:viewers", kubeGroup("unknown"), "an unknown role gets the least access")
+	require.Equal(t, "hub:admins", api.KubeGroupForRole(api.RoleAdmin))
+	require.Equal(t, "hub:operators", api.KubeGroupForRole(api.RoleOperator))
+	require.Equal(t, "hub:viewers", api.KubeGroupForRole(api.RoleViewer))
+	require.Equal(t, "hub:viewers", api.KubeGroupForRole("unknown"), "an unknown role gets the least access")
 	require.Equal(t, "hub:local:alice", kubeUser(&auth.Principal{ProviderID: "local", Username: "alice"}))
 }
 

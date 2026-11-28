@@ -20,10 +20,6 @@ import (
 // the cluster's tunnel to the agent's /k8s/*, which impersonates the caller.
 const (
 	k8sPrefix = "/k8s"
-
-	// Identity headers the agent turns into Impersonate-* (doc 10 §9.1-9.2).
-	headerIdentityUser  = "X-Hub-Identity-User"
-	headerIdentityGroup = "X-Hub-Identity-Group"
 )
 
 // k8sMethods are the methods the Kubernetes API uses. exec, attach and
@@ -31,19 +27,6 @@ const (
 var k8sMethods = []string{
 	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
 	http.MethodPatch, http.MethodDelete, http.MethodOptions,
-}
-
-// kubeGroup is the Kubernetes group a hub role impersonates; the install
-// manifest binds them to cluster-admin, edit and view (doc 10 §9.3).
-func kubeGroup(r api.Role) string {
-	switch r {
-	case api.RoleAdmin:
-		return "hub:admins"
-	case api.RoleOperator:
-		return "hub:operators"
-	default:
-		return "hub:viewers"
-	}
 }
 
 // kubeUser is the Kubernetes user name of a principal: hub:<providerId>:<username>.
@@ -128,7 +111,7 @@ func (s *Server) k8sProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	proxy := &httputil.ReverseProxy{
-		Rewrite:       func(pr *httputil.ProxyRequest) { rewriteK8s(pr, id, kubeUser(p), kubeGroup(p.Role)) },
+		Rewrite:       func(pr *httputil.ProxyRequest) { rewriteK8s(pr, id, kubeUser(p), api.KubeGroupForRole(p.Role)) },
 		Transport:     tr,
 		FlushInterval: -1, // watch and logs -f must stream (spec 09 §14)
 		ErrorLog:      slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
@@ -178,10 +161,10 @@ func rewriteK8s(pr *httputil.ProxyRequest, clusterID, user, group string) {
 	h := pr.Out.Header
 	for k := range h {
 		ck := http.CanonicalHeaderKey(k)
-		if ck == "Authorization" || ck == "Cookie" || strings.HasPrefix(ck, "Impersonate-") || strings.HasPrefix(ck, "X-Hub-Identity-") {
+		if ck == "Authorization" || ck == "Cookie" || strings.HasPrefix(ck, "Impersonate-") || strings.HasPrefix(ck, api.HeaderIdentityPrefix) {
 			h.Del(k)
 		}
 	}
-	h.Set(headerIdentityUser, user)
-	h.Set(headerIdentityGroup, group)
+	h.Set(api.HeaderIdentityUser, user)
+	h.Set(api.HeaderIdentityGroup, group)
 }

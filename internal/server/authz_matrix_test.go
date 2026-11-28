@@ -70,6 +70,12 @@ var routeMatrix = append([]route{
 	{http.MethodGet, "/api/v1/clusters/{id}", viewer},
 	{http.MethodGet, "/api/v1/events", viewer},
 	{http.MethodGet, "/api/v1/system/ca", viewer},
+	{http.MethodGet, "/api/v1/runtimes", viewer},
+	{http.MethodGet, "/api/v1/inference", viewer},
+	{http.MethodGet, "/api/v1/inference/{id}", viewer},
+
+	{http.MethodPost, "/api/v1/inference", operator},
+	{http.MethodDelete, "/api/v1/inference/{id}", operator},
 
 	{http.MethodPost, "/api/v1/clusters", admin},
 	{http.MethodDelete, "/api/v1/clusters/{id}", admin},
@@ -81,6 +87,7 @@ var routeMatrix = append([]route{
 	{http.MethodDelete, "/api/v1/users/{id}", admin},
 
 	{http.MethodGet, "/agent/v1/tunnel", agentAuth},
+	{http.MethodGet, "/agent/v1/desired", agentAuth},
 	{http.MethodPost, "/agent/v1/status", agentAuth},
 }, k8sRoutes()...)
 

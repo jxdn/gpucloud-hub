@@ -2,7 +2,8 @@
 // Kubernetes objects the agent applies (spec 09 §8): one Deployment and one
 // Service per endpoint, collected into a cluster's desired state (§8.3, §9.2).
 //
-// The package is pure: functions over plain values, no store or HTTP access.
+// Rendering is pure: functions over plain values, no store or HTTP access.
+// Notifier (notifier.go) wakes the long-polls when a cluster's state changes.
 package desired
 
 import (

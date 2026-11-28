@@ -23,6 +23,7 @@ import (
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
+	"github.com/jxdn/gpucloud-hub/internal/desired"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
@@ -67,7 +68,10 @@ func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	st, err := store.Open(context.Background(), cfg.DataDir)
+	catalog, err := desired.NewCatalog(cfg.MockImage)
+	require.NoError(t, err)
+	notifier := desired.NewNotifier()
+	st, err := store.Open(context.Background(), cfg.DataDir, store.WithChangeNotifier(notifier.Notify))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
@@ -80,7 +84,7 @@ func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 	svc, err := auth.NewService(st, aopts, local)
 	require.NoError(t, err)
 
-	h := &testHub{srv: New(cfg, log, st, svc, tunnel.NewRegistry()), st: st, auth: svc, hasher: hasher, logs: logs}
+	h := &testHub{srv: New(cfg, log, st, svc, tunnel.NewRegistry(), catalog, notifier), st: st, auth: svc, hasher: hasher, logs: logs}
 	h.admin = h.addUser(t, "admin", api.RoleAdmin)
 	h.adminToken = h.newToken(t, h.admin.ID, "test-admin")
 	h.http = httptest.NewServer(h.srv.Handler())

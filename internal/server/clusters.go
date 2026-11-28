@@ -141,6 +141,7 @@ func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 	default:
 		s.tunnels.Close(id)
+		s.notifier.Notify(id) // a waiting long-poll re-reads, finds no cluster and answers 401
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

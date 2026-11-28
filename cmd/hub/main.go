@@ -22,6 +22,7 @@ import (
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
+	"github.com/jxdn/gpucloud-hub/internal/desired"
 	"github.com/jxdn/gpucloud-hub/internal/server"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -70,7 +71,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	log := newLogger(cfg, stderr)
 
-	st, err := store.Open(ctx, cfg.DataDir)
+	catalog, err := desired.NewCatalog(cfg.MockImage)
+	if err != nil {
+		return err
+	}
+	// Endpoint changes wake the clusters' desired-state long-polls (spec 09 §6.5, §9.2).
+	notifier := desired.NewNotifier()
+	st, err := store.Open(ctx, cfg.DataDir, store.WithChangeNotifier(notifier.Notify))
 	if err != nil {
 		return err
 	}
@@ -120,7 +127,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		listening(ln.Addr().String())
 	}
 
-	if err := server.New(cfg, log, st, authSvc, tunnel.NewRegistry()).Serve(ctx, ln); err != nil {
+	if err := server.New(cfg, log, st, authSvc, tunnel.NewRegistry(), catalog, notifier).Serve(ctx, ln); err != nil {
 		return err
 	}
 	log.Info("hub stopped")

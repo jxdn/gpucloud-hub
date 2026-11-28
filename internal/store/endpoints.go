@@ -10,9 +10,19 @@ import (
 	"github.com/jxdn/gpucloud-api/api"
 )
 
-// MsgClusterNotConnected is the message on endpoints created while their
-// cluster's agent is not connected (spec 09 §9.4).
-const MsgClusterNotConnected = "cluster is not connected; will deploy when it reconnects"
+// Messages on new endpoints (spec 09 §7.2, §9.4): MsgWaitingForAgent while the
+// cluster's agent is connected, MsgClusterNotConnected otherwise.
+const (
+	MsgWaitingForAgent     = "waiting for agent"
+	MsgClusterNotConnected = "cluster is not connected; will deploy when it reconnects"
+)
+
+// ErrStillDeleting is returned, together with ErrConflict, by CreateEndpoint
+// when the name belongs to an endpoint of the cluster that is still being
+// deleted. Both would render the same Deployment, whose selector (the
+// endpoint ID) can't change, so the name stays taken until the agent has
+// pruned the old objects and the row is gone.
+var ErrStillDeleting = errors.New("still being deleted")
 
 // Endpoint is an endpoint row: the API view plus the deleting flag.
 // URL is left empty; the server fills it from HUB_PUBLIC_URL.
@@ -51,8 +61,9 @@ const endpointSelect = `SELECT e.id, e.cluster_id, c.name, e.name, e.runtime, e.
 
 // CreateEndpoint inserts an endpoint in phase Pending and bumps the cluster's
 // desired revision in the same transaction (spec 09 §6.5). Returns ErrNotFound
-// if the cluster doesn't exist and ErrConflict if a live endpoint in the
-// cluster already has the name.
+// if the cluster doesn't exist and ErrConflict if an endpoint in the cluster
+// already has the name, also while that one is being deleted (then the error
+// also matches ErrStillDeleting).
 func (o ops) CreateEndpoint(ctx context.Context, e NewEndpoint) (Endpoint, error) {
 	extraArgs, err := marshalJSON(e.ExtraArgs, "[]")
 	if err != nil {
@@ -69,7 +80,16 @@ func (o ops) CreateEndpoint(ctx context.Context, e NewEndpoint) (Endpoint, error
 		if err != nil {
 			return err
 		}
-		msg := ""
+		var deleting bool
+		err = tx.db.QueryRowContext(ctx, `SELECT deleting FROM endpoints WHERE cluster_id = ? AND name = ? AND deleting = 1 LIMIT 1`,
+			e.ClusterID, e.Name).Scan(&deleting)
+		switch {
+		case err == nil:
+			return fmt.Errorf("store: endpoint %q in cluster %s: %w (%w)", e.Name, c.Name, ErrConflict, ErrStillDeleting)
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("store: check endpoint name: %w", err)
+		}
+		msg := MsgWaitingForAgent
 		if c.Status != api.ClusterConnected {
 			msg = MsgClusterNotConnected
 		}

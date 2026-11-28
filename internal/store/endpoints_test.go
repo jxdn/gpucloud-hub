@@ -45,7 +45,7 @@ func TestEndpointCreateBumpsRevisionAndRoundTrips(t *testing.T) {
 
 	require.Equal(t, "edge-1", e.ClusterName)
 	require.Equal(t, api.PhasePending, e.Phase)
-	require.Empty(t, e.Message, "connected cluster: no waiting message")
+	require.Equal(t, MsgWaitingForAgent, e.Message, "connected cluster")
 	require.False(t, e.Deleting)
 	require.Equal(t, in.ExtraArgs, e.ExtraArgs)
 	require.Equal(t, in.Env, e.Env)
@@ -156,7 +156,47 @@ func TestMarkDeletingOnNeverConnectedClusterHardDeletes(t *testing.T) {
 	require.EqualValues(t, 3, revision(t, f.s, c.ID))
 }
 
-func TestUniqueNameIgnoresDeletingRows(t *testing.T) {
+func TestNameStaysTakenWhileDeleting(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	c := connected(t, f.s, "edge-1")
+	other := connected(t, f.s, "edge-2")
+	_, err := f.s.CreateEndpoint(ctx, newEndpoint("ep-aaaaaaaaaa", c.ID, "qwen"))
+	require.NoError(t, err)
+
+	// Only one live endpoint per name.
+	_, err = f.s.CreateEndpoint(ctx, newEndpoint("ep-bbbbbbbbbb", c.ID, "qwen"))
+	require.ErrorIs(t, err, ErrConflict)
+	require.NotErrorIs(t, err, ErrStillDeleting)
+
+	// While the old one is being pruned, the name is still taken: both would
+	// render the same Deployment with a different (immutable) selector.
+	_, _, err = f.s.MarkEndpointDeleting(ctx, "ep-aaaaaaaaaa")
+	require.NoError(t, err)
+	rev := revision(t, f.s, c.ID)
+	_, err = f.s.CreateEndpoint(ctx, newEndpoint("ep-bbbbbbbbbb", c.ID, "qwen"))
+	require.ErrorIs(t, err, ErrConflict)
+	require.ErrorIs(t, err, ErrStillDeleting)
+	require.Equal(t, rev, revision(t, f.s, c.ID), "a refused create doesn't bump the revision")
+
+	// Other clusters are not affected.
+	_, err = f.s.CreateEndpoint(ctx, newEndpoint("ep-cccccccccc", other.ID, "qwen"))
+	require.NoError(t, err)
+
+	list, err := f.s.ListEndpoints(ctx, c.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "list includes the deleting endpoint")
+	require.True(t, list[0].Deleting)
+
+	// Once the agent has pruned it and the row is gone, the name is free.
+	require.NoError(t, f.s.HardDeleteEndpoint(ctx, "ep-aaaaaaaaaa"))
+	_, err = f.s.CreateEndpoint(ctx, newEndpoint("ep-bbbbbbbbbb", c.ID, "qwen"))
+	require.NoError(t, err)
+}
+
+// The partial unique index still refuses two live rows with one name, even
+// if a write ever bypassed CreateEndpoint's check.
+func TestUniqueIndexIgnoresDeletingRows(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	c := connected(t, f.s, "edge-1")
@@ -165,19 +205,15 @@ func TestUniqueNameIgnoresDeletingRows(t *testing.T) {
 	_, _, err = f.s.MarkEndpointDeleting(ctx, "ep-aaaaaaaaaa")
 	require.NoError(t, err)
 
-	// The old one is still being pruned; a new one with the same name is allowed.
-	_, err = f.s.CreateEndpoint(ctx, newEndpoint("ep-bbbbbbbbbb", c.ID, "qwen"))
-	require.NoError(t, err)
-	// But only one live endpoint per name.
-	_, err = f.s.CreateEndpoint(ctx, newEndpoint("ep-cccccccccc", c.ID, "qwen"))
-	require.ErrorIs(t, err, ErrConflict)
-
-	list, err := f.s.ListEndpoints(ctx, c.ID)
-	require.NoError(t, err)
-	require.Len(t, list, 2, "list includes the deleting endpoint")
-	require.Equal(t, "ep-aaaaaaaaaa", list[0].ID, "older first for the same name")
-	require.True(t, list[0].Deleting)
-	require.False(t, list[1].Deleting)
+	insert := func(id string) error {
+		_, err := f.s.sqlDB.ExecContext(ctx, `INSERT INTO endpoints (id, cluster_id, name, runtime, model, gpus, replicas, created_at, updated_at)
+			VALUES (?, ?, 'qwen', 'mock', 'm', 0, 1, 'x', 'x')`, id, c.ID)
+		return err
+	}
+	require.NoError(t, insert("ep-bbbbbbbbbb"), "a deleting row doesn't hold the index")
+	err = insert("ep-cccccccccc")
+	require.Error(t, err)
+	require.True(t, isUniqueViolation(err))
 }
 
 func TestHardDeleteOnlyRemovesDeletingRows(t *testing.T) {

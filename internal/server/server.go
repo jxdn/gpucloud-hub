@@ -15,6 +15,7 @@ import (
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
+	"github.com/jxdn/gpucloud-hub/internal/desired"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
@@ -34,16 +35,30 @@ type Server struct {
 	log          *slog.Logger
 	store        *store.Store
 	auth         *auth.Service
-	tunnels      *tunnel.Registry // one session per connected cluster
-	publicOrigin string           // origin of HUB_PUBLIC_URL, for the CSRF check
+	tunnels      *tunnel.Registry  // one session per connected cluster
+	catalog      desired.Catalog   // inference runtimes (spec 09 §8.1)
+	notifier     *desired.Notifier // wakes desired-state long-polls (spec 09 §9.2)
+	publicOrigin string            // origin of HUB_PUBLIC_URL, for the CSRF check
 	handler      http.Handler
+
+	// longPollTimeout is how long GET /agent/v1/desired waits for a change
+	// before answering 204 (spec 09 §9.2). Tests shorten it.
+	longPollTimeout time.Duration
 }
 
 // New builds the router. Routes are registered in the order of spec 09 §7.1;
-// later tasks add the inference, proxy and shell routes. tunnels holds the
-// agents' sessions; the hub creates it once and injects it.
-func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Service, tunnels *tunnel.Registry) *Server {
-	s := &Server{cfg: cfg, log: log, store: st, auth: authSvc, tunnels: tunnels, publicOrigin: normaliseOrigin(cfg.PublicURL)}
+// later tasks add the proxy and shell routes. tunnels holds the agents'
+// sessions and notifier wakes their long-polls; the hub creates both once and
+// injects them. The store must send its change notifications to the same
+// notifier (store.WithChangeNotifier(notifier.Notify)).
+func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Service,
+	tunnels *tunnel.Registry, catalog desired.Catalog, notifier *desired.Notifier) *Server {
+	s := &Server{
+		cfg: cfg, log: log, store: st, auth: authSvc, tunnels: tunnels,
+		catalog: catalog, notifier: notifier,
+		publicOrigin:    normaliseOrigin(cfg.PublicURL),
+		longPollTimeout: defaultLongPollTimeout,
+	}
 
 	r := chi.NewRouter()
 	r.Use(requestID, accessLog(log), recoverer(log))
@@ -92,11 +107,18 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Get("/events", s.listEvents) // below admin: cluster and endpoint events only, no IPs (doc 10 §14)
 				r.Get("/system/ca", s.systemCAInfo)
 
-				// T13: GET /runtimes, GET /inference, GET /inference/{id}: viewer.
+				r.Get("/runtimes", s.listRuntimes)
+				r.Get("/inference", s.listInference)
+				r.Get("/inference/{id}", s.getInference)
 			})
 
-			// operator
-			// T13: POST /inference, DELETE /inference/{id}: operator.
+			// operator: deploy and delete inference endpoints.
+			r.Group(func(r chi.Router) {
+				r.Use(requireRole(api.RoleOperator))
+
+				r.Post("/inference", s.createInference)
+				r.Delete("/inference/{id}", s.deleteInference)
+			})
 
 			// admin
 			r.Group(func(r chi.Router) {
@@ -123,9 +145,9 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 	// (spec 09 §7.1, doc 10 §8). agentAuth also guards unknown paths here.
 	r.Route(agentPrefix, func(r chi.Router) {
 		r.Use(s.agentAuth)
-		r.Get("/tunnel", s.agentTunnel) // WebSocket
+		r.Get("/tunnel", s.agentTunnel)   // WebSocket
+		r.Get("/desired", s.agentDesired) // long-poll
 		r.Post("/status", s.agentStatus)
-		// T13: GET /desired.
 	})
 
 	// Kube proxy: a bearer API token only (no cookie, so no CSRF), any role,
