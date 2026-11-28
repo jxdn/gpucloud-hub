@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/ids"
 	"github.com/jxdn/gpucloud-api/tunnel"
 
+	"github.com/jxdn/gpucloud-hub/internal/status"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
@@ -22,13 +23,10 @@ const (
 	headerAgentClusterID = tunnel.HeaderClusterID
 )
 
-// Limits on what an agent may report, beyond api.AgentStatus.Validate. The
-// request body as a whole is capped by decodeJSON (maxBodyBytes).
-const (
-	maxApplyErrorBytes = 4096 // longer apply errors are cut, not refused: the facts still count
-	maxEventApplyError = 1024 // the part of an apply error quoted in a cluster.apply_error event
-	agentAuthFailedMsg = "agent authentication failed: the token or cluster ID was rejected; re-install the agent from the portal"
-)
+// agentAuthFailedMsg is the error of every failed agent authentication. What
+// an agent may report is limited by api.AgentStatus.Validate and
+// status.Ingest; the request body as a whole by decodeJSON (maxBodyBytes).
+const agentAuthFailedMsg = "agent authentication failed: the token or cluster ID was rejected; re-install the agent from the portal"
 
 // agentCluster returns the cluster ID that agentAuth authenticated.
 func agentCluster(ctx context.Context) string {
@@ -80,10 +78,11 @@ func agentBearer(r *http.Request) (token string, ok bool) {
 	return cred, true
 }
 
-// agentStatus handles POST /agent/v1/status (spec 09 §9.3, §9.4 step 1): it
-// stores the cluster facts and sets last_seen_at. It does not change the
-// cluster's status: Connected and Disconnected follow the tunnel (§9.1, T07).
-// Endpoint statuses are ingested from T13 on.
+// agentStatus handles POST /agent/v1/status (spec 09 §9.3): it validates the
+// report and ingests it in one transaction (status.Ingest, §9.4): cluster
+// facts, endpoint phases and their events, and finished deletions. It does
+// not change the cluster's status: Connected and Disconnected follow the
+// tunnel (§9.1, T07).
 func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request) {
 	clusterID := agentCluster(r.Context())
 	var st api.AgentStatus
@@ -94,50 +93,17 @@ func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, api.CodeValidation, err.Error())
 		return
 	}
-	applyError := truncateUTF8(st.ApplyError, maxApplyErrorBytes)
-
-	err := s.store.InTx(r.Context(), func(tx *store.Tx) error {
-		prev, err := tx.GetCluster(r.Context(), clusterID)
-		if err != nil {
-			return err
-		}
-		if err := tx.UpdateClusterFacts(r.Context(), clusterID, store.ClusterFacts{
-			AgentVersion:      st.AgentVersion,
-			KubernetesVersion: st.KubernetesVersion,
-			NodeCount:         st.NodeCount,
-			GPUAllocatable:    st.GPUAllocatable,
-			AppliedRevision:   st.AppliedRevision,
-			ApplyError:        applyError,
-		}); err != nil {
-			return err
-		}
-		if applyError == "" || applyError == prev.ApplyError {
-			return nil
-		}
-		_, err = tx.AddEvent(r.Context(), api.Event{
-			ClusterID: clusterID, Type: store.EventClusterApplyError,
-			Message: "apply failed: " + truncateUTF8(applyError, maxEventApplyError),
-			Actor:   store.AgentActor(clusterID), IP: s.clientIP(r),
-		})
-		return err
-	})
+	res, err := status.Ingest(r.Context(), s.store, status.Report{ClusterID: clusterID, IP: s.clientIP(r), Status: st})
 	switch {
 	case errors.Is(err, store.ErrNotFound): // deleted since agentAuth: the token is gone with it
 		writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, agentAuthFailedMsg)
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		if res.PhaseChanges > 0 || len(res.Deleted) > 0 {
+			s.log.Info("agent status ingested", slog.String("cluster_id", clusterID),
+				slog.Int("phase_changes", res.PhaseChanges), slog.Any("deleted_endpoints", res.Deleted))
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// truncateUTF8 cuts s to at most n bytes without splitting a character.
-func truncateUTF8(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) { // s[n] is the first byte cut off
-		n--
-	}
-	return s[:n]
 }

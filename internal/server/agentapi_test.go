@@ -13,6 +13,7 @@ import (
 	"github.com/jxdn/gpucloud-api/ids"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jxdn/gpucloud-hub/internal/status"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
@@ -173,13 +174,64 @@ func TestAgentStatusApplyErrorEvent(t *testing.T) {
 	require.Equal(t, int64(1), got.AppliedRevision)
 
 	// A very long error is stored cut, and the event quotes less of it.
-	post(strings.Repeat("é", maxApplyErrorBytes))
+	post(strings.Repeat("é", status.MaxApplyErrorBytes))
 	got, err = h.st.GetCluster(context.Background(), c.Cluster.ID)
 	require.NoError(t, err)
-	require.Len(t, got.ApplyError, maxApplyErrorBytes)
+	require.Len(t, got.ApplyError, status.MaxApplyErrorBytes)
 	evs = h.events(t, store.EventClusterApplyError)
 	require.Len(t, evs, 2)
-	require.LessOrEqual(t, len(evs[0].Message), len("apply failed: ")+maxEventApplyError)
+	require.LessOrEqual(t, len(evs[0].Message), len("apply failed: ")+status.MaxEventApplyError)
+}
+
+// TestAgentStatusIngestsEndpoints: the handler hands endpoint statuses and
+// present IDs to status.Ingest (covered in detail there): phases move with
+// events, and a pruned deleting endpoint disappears from the API.
+func TestAgentStatusIngestsEndpoints(t *testing.T) {
+	h := newTestHub(t, withMock)
+	c := h.createCluster(t, "edge-1")
+	require.NoError(t, h.st.SetClusterStatus(context.Background(), c.Cluster.ID, api.ClusterConnected))
+	live := h.createInference(t, mockBody(c.Cluster.ID, "live"))
+	gone := h.createInference(t, mockBody(c.Cluster.ID, "gone"))
+	require.Equal(t, http.StatusAccepted, h.do(t, http.MethodDelete, "/api/v1/inference/"+gone.ID, "").StatusCode)
+	rev, err := h.st.DesiredRevision(context.Background(), c.Cluster.ID)
+	require.NoError(t, err)
+
+	st := api.AgentStatus{
+		AppliedRevision:    rev,
+		Endpoints:          []api.EndpointStatus{{ID: live.ID, Phase: api.PhaseReady, Replicas: 1, ReadyReplicas: 1}},
+		PresentEndpointIDs: []string{live.ID},
+	}
+	resp := h.send(t, http.MethodPost, "/agent/v1/status", statusJSON(t, st), agentHeaders(c.Cluster.ID, c.Token)...)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+
+	resp = h.do(t, http.MethodGet, "/api/v1/inference/"+live.ID, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	view := decode[api.InferenceEndpoint](t, resp)
+	require.Equal(t, api.PhaseReady, view.Phase)
+	require.Equal(t, 1, view.ReadyReplicas)
+	require.Equal(t, http.StatusNotFound, h.do(t, http.MethodGet, "/api/v1/inference/"+gone.ID, "").StatusCode)
+
+	evs := h.events(t, store.EventEndpointPhaseChanged)
+	require.Len(t, evs, 1)
+	require.Equal(t, "Pending → Ready", evs[0].Message)
+	require.Equal(t, store.AgentActor(c.Cluster.ID), evs[0].Actor)
+	require.NotEmpty(t, evs[0].IP)
+	evs = h.events(t, store.EventEndpointDeleted)
+	require.Len(t, evs, 1)
+	require.Equal(t, gone.ID, evs[0].EndpointID)
+
+	// Viewers see these events (doc 10 §14: endpoint.* is not admin-only).
+	viewer := h.addUser(t, "vera", api.RoleViewer)
+	resp = h.get(t, "/api/v1/events?clusterId="+c.Cluster.ID, "Authorization", "Bearer "+h.newToken(t, viewer.ID, "cli"))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	seen := map[string]bool{}
+	for _, e := range decode[[]api.Event](t, resp) {
+		seen[e.Type] = true
+	}
+	require.True(t, seen[store.EventEndpointPhaseChanged])
+	require.True(t, seen[store.EventEndpointDeleted])
+	require.Contains(t, h.logs.String(), "agent status ingested")
+	require.NotContains(t, h.logs.String(), c.Token, "the token is never logged")
 }
 
 func TestAgentStatusRejectsBadReports(t *testing.T) {
@@ -202,6 +254,9 @@ func TestAgentStatusRejectsBadReports(t *testing.T) {
 		{"long versions", `{"agentVersion":"` + strings.Repeat("v", 129) + `","kubernetesVersion":"` + strings.Repeat("v", 129) + `"}`,
 			http.StatusBadRequest, api.CodeValidation, "agentVersion: at most 128 characters; kubernetesVersion"},
 		{"too large", `{"applyError":"` + strings.Repeat("x", maxBodyBytes) + `"}`, http.StatusRequestEntityTooLarge, codeTooLarge, "at most"},
+		{"bad endpoint id", `{"endpoints":[{"id":"inf-qwen","phase":"Ready"}]}`, http.StatusBadRequest, api.CodeValidation, "endpoints[0].id"},
+		{"hub-only phase", `{"endpoints":[{"id":"ep-k3jax2m4pq","phase":"Deleting"}]}`, http.StatusBadRequest, api.CodeValidation, "endpoints[0].phase"},
+		{"bad present id", `{"presentEndpointIds":["c-k3jax2m4pq"]}`, http.StatusBadRequest, api.CodeValidation, "presentEndpointIds[0]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -255,13 +310,4 @@ func TestAgentStatusClusterDeletedMeanwhile(t *testing.T) {
 	got, err := h.st.GetCluster(context.Background(), c.Cluster.ID)
 	require.NoError(t, err)
 	require.Nil(t, got.LastSeenAt)
-}
-
-func TestTruncateUTF8(t *testing.T) {
-	require.Equal(t, "abc", truncateUTF8("abc", 5))
-	require.Equal(t, "ab", truncateUTF8("abc", 2))
-	require.Equal(t, "", truncateUTF8("é", 1), "never half a character")
-	require.Equal(t, "aé", truncateUTF8("aéb", 3))
-	require.Equal(t, "a", truncateUTF8("aéb", 2))
-	require.Equal(t, "", truncateUTF8("abc", 0))
 }

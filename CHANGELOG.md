@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- T15: status ingest. New `internal/status` package: `Ingest` applies a validated
+  `POST /agent/v1/status` report in one transaction (spec 09 §9.4): cluster facts, applied
+  revision, apply error (cut to 4096 bytes) and `last_seen_at`; `cluster.apply_error` only when
+  the error changes to a new non-empty value (an agent repeating a failure writes one event);
+  phase, message and ready replicas of the cluster's live endpoints, with
+  `endpoint.phase_changed` (`Deploying → Ready`, `… → Failed: <reason>`); statuses for unknown,
+  other clusters' or deleting endpoints are ignored; deleting endpoints absent from
+  `presentEndpointIds` are hard-deleted with `endpoint.deleted` once `applied_revision >=
+  desired_revision`; live `Pending` endpoints the report doesn't mention get `waiting for agent`.
+  Events carry actor `agent:<clusterId>` and the client IP. The cluster status still follows
+  the tunnel. Reports with bad endpoint entries are refused by `api.AgentStatus.Validate`
+  (gpucloud-api v0.5.0).
+
 - T16: inference proxy `ANY /ep/{endpointId}/*` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS)
   in the new `internal/proxy` package. A bearer API token or the session cookie, any role:
   anything else is `401` in OpenAI error format; the CSRF Origin rule applies to cookie requests
