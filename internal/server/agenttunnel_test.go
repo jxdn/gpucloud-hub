@@ -28,9 +28,18 @@ type fakeAgent struct {
 
 func startFakeAgent(t *testing.T, h *testHub, clusterID, token string) *fakeAgent {
 	t.Helper()
+	return startFakeAgentWith(t, h, clusterID, token, nil)
+}
+
+// startFakeAgentWith also serves extra (if not nil) for every path but /healthz.
+func startFakeAgentWith(t *testing.T, h *testHub, clusterID, token string, extra http.Handler) *fakeAgent {
+	t.Helper()
 	a := &fakeAgent{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "agent ok") })
+	if extra != nil {
+		mux.Handle("/", extra)
+	}
 	hdr := http.Header{}
 	hdr.Set("Authorization", "Bearer "+token)
 	hdr.Set(tunnel.HeaderClusterID, clusterID)

@@ -455,7 +455,7 @@ func TestProbeCSRFEveryUnsafeRoute(t *testing.T) {
 	}
 	n := 0
 	for _, rt := range routeMatrix {
-		if safeMethod(rt.method) || rt.access == public || rt.access == agentToken || rt.access == agentAuth {
+		if safeMethod(rt.method) || rt.access == public || rt.access == agentToken || rt.access == agentAuth || rt.access == tokenOnly {
 			continue
 		}
 		n++
@@ -500,13 +500,24 @@ func TestProbeMustChangeGateEveryRoute(t *testing.T) {
 		if rt.access == public || rt.access == agentToken || rt.access == agentAuth {
 			continue // no user credentials: the gate doesn't apply
 		}
-		path := strings.ReplaceAll(rt.pattern, "{id}", "zz-missing")
+		path := matrixPath(rt.pattern)
 		for how, cred := range map[string][]string{
 			"token":   {"Authorization", "Bearer " + token},
 			"session": {"Cookie", h.newSession(t, must.ID), "Origin", publicOrigin},
 		} {
 			resp := h.send(t, rt.method, path, "{}", cred...)
 			key := rt.method + " " + rt.pattern
+			if rt.access == tokenOnly {
+				if how == "session" {
+					require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s %s: no cookies", how, key)
+					continue
+				}
+				require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s %s", how, key)
+				if rt.method != http.MethodHead {
+					require.Equal(t, api.CodePasswordChangeRequired, readAPIError(t, resp).Code, "%s %s", how, key)
+				}
+				continue
+			}
 			if allowed[key] {
 				if resp.StatusCode == http.StatusForbidden {
 					require.NotEqual(t, api.CodePasswordChangeRequired, readAPIError(t, resp).Code, "%s %s", how, key)

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- T08 / AUTH-06: kube proxy `ANY /k8s/{clusterId}/*` (GET, HEAD, POST, PUT, PATCH, DELETE,
+  OPTIONS). Bearer API tokens only: anything else is `401` as a Kubernetes `Status`; the
+  password-change gate and `viewer` role apply, CSRF doesn't. `404` for an unknown cluster,
+  `503 cluster_not_connected` without a tunnel. A `ReverseProxy` (`Rewrite`, the session's
+  transport, `FlushInterval: -1`, `502 bad_gateway` on agent errors) maps the path to the agent's
+  `/k8s/*` with the query kept, strips `Authorization`, `Cookie`, `Impersonate-*` and
+  `X-Hub-Identity-*`, and sets `X-Hub-Identity-User` (`hub:<providerId>:<username>`) and
+  `X-Hub-Identity-Group` (`hub:admins`/`hub:operators`/`hub:viewers`). Mutating calls and
+  upgrades record `k8s.request` (fail closed). The authorization matrix gains a `token only`
+  access level.
 - T07: `GET /agent/v1/tunnel` (agent auth) wires in the `gpucloud-api/tunnel` library: a
   `tunnel.Registry` injected into `server.New` holds one session per cluster; connect sets
   `Connected` and records `cluster.connected`, the session's end sets `Disconnected` and records

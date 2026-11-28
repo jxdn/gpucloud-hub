@@ -128,9 +128,17 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		// T13: GET /desired.
 	})
 
+	// Kube proxy: a bearer API token only (no cookie, so no CSRF), any role,
+	// the forced password change gate; Kubernetes RBAC then limits the
+	// caller through impersonation (doc 10 §8, §9).
+	r.Route(k8sPrefix+"/{clusterId}", func(r chi.Router) {
+		r.Use(s.k8sAuthenticate, s.passwordChangeGate, requireRole(api.RoleViewer))
+		for _, m := range k8sMethods {
+			r.Method(m, "/*", http.HandlerFunc(s.k8sProxy))
+		}
+	})
+
 	// Later, outside /api/v1, with their own credentials (doc 10 §8):
-	//   T08: /k8s/{clusterId}/*: bearer API token only (no cookie), any role;
-	//        Kubernetes RBAC limits it through impersonation (doc 10 §9).
 	//   T15: /ep/{endpointId}/*: bearer API token or session cookie, any role.
 
 	// Everything else, API or not, is a JSON 404: the gateway serves the

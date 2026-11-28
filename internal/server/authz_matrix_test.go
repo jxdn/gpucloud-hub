@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -22,22 +23,34 @@ const (
 	agentToken                // the cluster's install token in the query; user credentials don't count
 	agentAuth                 // the cluster's agent token as a bearer plus X-Hub-Cluster-ID; user credentials don't count
 	sessionOnly               // any role, but only with a browser session
+	tokenOnly                 // any role, but only with a bearer API token; others get 401 as a Kubernetes Status
 	viewer                    // at least this role, session or token
 	operator
 	admin
 )
 
 func (a access) String() string {
-	return [...]string{"public", "agent token", "agent auth", "session only", "viewer", "operator", "admin"}[a]
+	return [...]string{"public", "agent token", "agent auth", "session only", "token only", "viewer", "operator", "admin"}[a]
 }
 
 // routeMatrix is the authorization table for every route the hub registers.
 // TestRouteMatrixCoversEveryRoute fails when a route is added without an
 // entry here, or an entry outlives its route.
-var routeMatrix = []struct {
+type route struct {
 	method, pattern string
 	access          access
-}{
+}
+
+// k8sRoutes are the kube proxy's methods (k8sMethods) on /k8s/{clusterId}/*.
+func k8sRoutes() []route {
+	var out []route
+	for _, m := range k8sMethods {
+		out = append(out, route{m, "/k8s/{clusterId}/*", tokenOnly})
+	}
+	return out
+}
+
+var routeMatrix = append([]route{
 	{http.MethodGet, "/healthz", public},
 	{http.MethodGet, "/readyz", public},
 	{http.MethodGet, "/ca.pem", public},
@@ -69,6 +82,19 @@ var routeMatrix = []struct {
 
 	{http.MethodGet, "/agent/v1/tunnel", agentAuth},
 	{http.MethodPost, "/agent/v1/status", agentAuth},
+}, k8sRoutes()...)
+
+// matrixPath fills a route pattern with IDs that don't exist.
+func matrixPath(pattern string) string {
+	return strings.NewReplacer("{id}", "zz-missing", "{clusterId}", "zz-missing", "*", "api/v1/pods").Replace(pattern)
+}
+
+func readK8sStatus(t *testing.T, resp *http.Response) k8sStatus {
+	t.Helper()
+	require.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+	var st k8sStatus
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&st))
+	return st
 }
 
 // TestRouteMatrixCoversEveryRoute compares routeMatrix with the router.
@@ -122,7 +148,7 @@ func TestAuthzMatrix(t *testing.T) {
 	}
 
 	for _, rt := range routeMatrix {
-		path := strings.ReplaceAll(rt.pattern, "{id}", "zz-missing")
+		path := matrixPath(rt.pattern)
 		for _, c := range callers {
 			name := fmt.Sprintf("%s %s as %s", rt.method, rt.pattern, c.name)
 			t.Run(name, func(t *testing.T) {
@@ -131,14 +157,23 @@ func TestAuthzMatrix(t *testing.T) {
 				switch want {
 				case "401":
 					require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s needs %s", name, rt.access)
-					require.Equal(t, api.CodeUnauthenticated, readAPIError(t, resp).Code)
+					switch {
+					case rt.method == http.MethodHead: // no body
+					case rt.access == tokenOnly:
+						st := readK8sStatus(t, resp)
+						require.Equal(t, "Status", st.Kind)
+						require.Equal(t, "Unauthorized", st.Reason)
+						require.Equal(t, http.StatusUnauthorized, st.Code)
+					default:
+						require.Equal(t, api.CodeUnauthenticated, readAPIError(t, resp).Code)
+					}
 				case "403":
 					require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s needs %s", name, rt.access)
 					require.Equal(t, api.CodeForbidden, readAPIError(t, resp).Code)
 				default:
 					require.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, resp.StatusCode, "%s is allowed (%s)", name, rt.access)
 					require.NotEqual(t, http.StatusMethodNotAllowed, resp.StatusCode, "the route exists")
-					if resp.StatusCode == http.StatusNotFound {
+					if resp.StatusCode == http.StatusNotFound && rt.method != http.MethodHead {
 						require.NotEqual(t, "not found", readAPIError(t, resp).Error, "a handler answered, not the router")
 					}
 				}
@@ -156,6 +191,10 @@ func expectedOutcome(a access, c caller) string {
 		return "403" // without the install token, whoever calls
 	case a == agentAuth:
 		return "401" // without the agent token and cluster ID, whoever calls (spec 09 §7.1)
+	case a == tokenOnly && c.method != auth.MethodToken:
+		return "401" // anonymous or a session cookie (doc 10 §8)
+	case a == tokenOnly:
+		return "allowed" // any role; Kubernetes RBAC decides after impersonation
 	case c.role == "":
 		return "401"
 	case a == sessionOnly && c.method != auth.MethodSession:

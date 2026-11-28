@@ -18,6 +18,7 @@ const (
 	codeMethodNotAllowed = "method_not_allowed"
 	codeTooLarge         = "request_too_large"
 	codeUnavailable      = "unavailable"
+	codeBadGateway       = "bad_gateway"
 	codeInternal         = "internal"
 )
 

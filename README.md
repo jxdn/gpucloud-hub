@@ -108,6 +108,42 @@ A missing or wrong token, a wrong or unknown cluster ID, and a deleted cluster a
 | `GET` | `/agent/v1/tunnel` | the cluster's agent | WebSocket upgrade to the tunnel (`gpucloud-api/tunnel`; spec 09 §9.1). The cluster becomes `Connected` (event `cluster.connected`, actor `agent:<clusterId>`, with the agent's `X-Hub-Agent-Version`) and goes `Disconnected` when the session ends (`cluster.disconnected`). A second connection for the same cluster replaces the first without a disconnect. Deleting the cluster closes its session; the hub closes all sessions on shutdown and marks leftover `Connected` clusters `Disconnected` at startup. `426` without an upgrade |
 | `POST` | `/agent/v1/status` | the cluster's agent | `api.AgentStatus` (at most 1 MiB) → `204`. Stores the agent and Kubernetes versions, node count, allocatable GPUs, applied revision and apply error (cut to 4 KiB), and sets `lastSeenAt`. A new non-empty apply error records a `cluster.apply_error` event with actor `agent:<clusterId>`. It does not change the cluster's `status` (that follows the tunnel). `400 validation` for negative or absurd counts and versions over 128 characters |
 
+Kube proxy (spec 09 §7.3, doc 10 §9): `hubctl kubeconfig <cluster>` points kubectl at
+`{hub}/k8s/{clusterId}` with your API token.
+
+| Method | Path | Who | Result |
+|---|---|---|---|
+| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/k8s/{clusterId}/*` | viewer, API token only | Proxied through the cluster's tunnel to the agent's `/k8s/*` with the query kept, streaming (`FlushInterval: -1`, so watches and `logs -f` arrive as they happen) and upgrades (`exec`, `attach`, `port-forward`) included |
+
+- Only `Authorization: Bearer hub_pat_...` is accepted. No token, a bad token or a session cookie
+  is `401` as a Kubernetes `Status` (`reason: Unauthorized`), which kubectl prints. The
+  password-change gate applies (`403 password_change_required`); there is no CSRF check, since a
+  bearer request can't be forged by a browser.
+- `404 not_found` for an unknown cluster, `503 cluster_not_connected` when its agent has no
+  tunnel, `502 bad_gateway` when the agent doesn't answer.
+- The hub removes `Authorization`, `Cookie`, every `Impersonate-*` and every `X-Hub-Identity-*`
+  header, then sets `X-Hub-Identity-User: hub:<providerId>:<username>` and
+  `X-Hub-Identity-Group` from the role (`hub:admins`, `hub:operators`, `hub:viewers`). The agent
+  impersonates that user and group, so the cluster's RBAC (`cluster-admin`, `edit`, `view` from
+  the install manifest) decides what the call may do. Every hub role may use the proxy.
+- `POST`, `PUT`, `PATCH`, `DELETE` and upgrades record a `k8s.request` event (actor, client IP,
+  cluster, `METHOD /path`; never the token). If the event can't be written, the call is refused
+  with `500`. Reads are left to the cluster's audit log.
+
+Manual check on kind (T22), with a connected cluster:
+
+```bash
+hubctl login --hub https://<hub> --ca-file <ca.pem>
+hubctl kubectl edge-1 -- auth whoami          # hub:local:<you>, group hub:admins
+hubctl kubectl edge-1 -- get pods -A
+hubctl kubectl edge-1 -- -n hub-system logs -f deploy/hub-agent
+hubctl kubectl edge-1 -- -n <ns> exec -it <pod with a shell> -- sh
+hubctl kubectl edge-1 -- -n hub-workloads port-forward svc/<service> 8080:<port>
+```
+
+Then `GET /api/v1/events?type=k8s.request` (admin) lists the `exec` and `port-forward` calls.
+As a viewer, reads work and changes, `exec` and `port-forward` are `Forbidden` from the cluster.
+
 Connect a cluster with the `installCommand` from the create response:
 
 ```bash
