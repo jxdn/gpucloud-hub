@@ -22,7 +22,7 @@ type Config struct {
 	ListenAddr  string // HUB_LISTEN_ADDR: where the hub's plain-HTTP server listens; the gateway terminates TLS
 	PublicURL   string // HUB_PUBLIC_URL: what browsers and hubctl use, without a trailing slash
 	AgentURL    string // HUB_AGENT_URL: what agents dial; defaults to PublicURL
-	InternalURL string // HUB_INTERNAL_URL: loopback URL for the web shell's kubeconfig
+	InternalURL string // HUB_INTERNAL_URL: the hub URL in the web shell's kubeconfig (https); defaults to PublicURL
 
 	// AgentCAPEM is the content of HUB_AGENT_CA_FILE: certificates agents and
 	// clients need to trust the gateway. Empty when the gateway's CA is public.
@@ -140,14 +140,17 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 		LogFormat:          l.logFormat("LOG_FORMAT", isTerminal),
 	}
 
-	port := l.listenPort(c.ListenAddr)
+	l.listenPort(c.ListenAddr)
 
 	c.PublicURL = l.externalURL("HUB_PUBLIC_URL", l.str("HUB_PUBLIC_URL", DefaultPublicURL), c.AllowInsecureHTTP)
 	c.AgentURL = c.PublicURL
 	if v := l.str("HUB_AGENT_URL", ""); v != "" {
 		c.AgentURL = l.externalURL("HUB_AGENT_URL", v, c.AllowInsecureHTTP)
 	}
-	c.InternalURL = l.internalURL(l.str("HUB_INTERNAL_URL", "http://127.0.0.1:"+port))
+	c.InternalURL = c.PublicURL
+	if v := l.str("HUB_INTERNAL_URL", ""); v != "" {
+		c.InternalURL = l.internalURL(v, c.AllowInsecureHTTP)
+	}
 
 	// Doc 10 §15. Static admin auth only for now: the local provider is the
 	// only one, so an auth.yaml (LDAP providers) is refused rather than ignored.
@@ -307,7 +310,7 @@ func (l *loader) listenPort(addr string) string {
 		l.fail("HUB_LISTEN_ADDR: %q must be host:port, e.g. 127.0.0.1:8080", addr)
 		return "8080"
 	}
-	// Port 0 picks a free port (tests); the caller then fixes InternalURL.
+	// Port 0 picks a free port (tests).
 	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
 		l.fail("HUB_LISTEN_ADDR: port %q must be between 0 and 65535", port)
 		return "8080"
@@ -365,18 +368,18 @@ func validHost(h string) bool {
 	return true
 }
 
-// internalURL validates HUB_INTERNAL_URL: the web shell reaches the hub over
-// loopback inside its own container, so plain http is expected here.
-func (l *loader) internalURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		l.fail("HUB_INTERNAL_URL: %q must be an absolute http(s) URL such as http://127.0.0.1:8080", raw)
+// internalURL validates HUB_INTERNAL_URL, the hub URL the web shell's
+// kubeconfig points kubectl at (doc 11 §2.5). It must be https, like the
+// external URLs: kubectl refuses to send a bearer token to a plain http://
+// server, so every command in the shell would get 401. The kubeconfig trusts
+// HUB_AGENT_CA_FILE, so the gateway's certificate must cover this host.
+func (l *loader) internalURL(raw string, allowHTTP bool) string {
+	if u, err := url.Parse(raw); err == nil && u.Scheme == "http" && !allowHTTP {
+		l.fail("HUB_INTERNAL_URL: %q must use https://: kubectl in the web shell refuses to send its token over plain http; "+
+			"point it at the gateway (e.g. https://gateway:8443) or leave it unset to use HUB_PUBLIC_URL", raw)
 		return raw
 	}
-	if u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		l.fail("HUB_INTERNAL_URL: %q must be just scheme://host:port", raw)
-	}
-	return u.Scheme + "://" + u.Host
+	return l.externalURL("HUB_INTERNAL_URL", raw, allowHTTP)
 }
 
 // caFile reads a PEM bundle and checks it holds only certificates. The hub

@@ -96,7 +96,7 @@ func TestRunServesAndStops(t *testing.T) {
 	}
 	require.Contains(t, logs.String(), `"msg":"hub starting"`, "JSON logs when not on a terminal")
 	require.Contains(t, logs.String(), `"msg":"hub stopped"`)
-	require.Contains(t, logs.String(), `"internal_url":"http://`+addr+`"`, "port 0 resolves to the real port")
+	require.Contains(t, logs.String(), `"internal_url":"https://localhost:8443"`, "the web shell URL defaults to the public URL")
 	require.Regexp(t, `"level":"WARN","msg":"bootstrap admin created: username=admin password=[A-Z2-7]{20} \(change it on first login\)"`,
 		logs.String(), "first start without HUB_BOOTSTRAP_ADMIN_PASSWORD")
 }

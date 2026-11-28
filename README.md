@@ -8,7 +8,7 @@ Control plane for NUS-IT GPU Cloud: REST API, auth, state store, workload render
 > **Status: pre-alpha.** Under construction, not for production use.
 
 Part of **NUS-IT GPU Cloud**: a self-hosted control plane that connects Kubernetes clusters, deploys and exposes LLM inference endpoints (OpenAI-compatible), and gives you kubectl from a web portal or CLI.
-Start at [gpucloud-platform](https://github.com/jxdn/gpucloud-platform).
+Start at [gpucloud-platform](https://github.com/jxdn/gpucloud-platform): [quickstart](https://github.com/jxdn/gpucloud-platform#quickstart) (`make demo`), [connecting a cluster](https://github.com/jxdn/gpucloud-platform#connecting-a-real-cluster), [security notes](https://github.com/jxdn/gpucloud-platform#security-notes) and [troubleshooting](https://github.com/jxdn/gpucloud-platform#troubleshooting).
 
 ## Running
 
@@ -32,7 +32,8 @@ The release image is `ghcr.io/jxdn/gpucloud-hub`.
   (the default `HUB_SHELL_BIN_DIR`) for the web shell. Base images and kubectl are pinned in
   gpucloud-platform ADR 0002. The portal is not in this image; it has its own behind the gateway.
 - Runs as uid/gid 10001 with `HUB_LISTEN_ADDR=0.0.0.0:8080`, `HUB_DATA_DIR=/data` and
-  `VOLUME /data`. `HUB_INTERNAL_URL` keeps its default, `http://127.0.0.1:8080`.
+  `VOLUME /data`. Set `HUB_INTERNAL_URL` when `HUB_PUBLIC_URL` isn't reachable from inside the
+  container (see the table below).
 
 ```bash
 make image-load
@@ -51,8 +52,8 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_PUBLIC_URL` | `https://localhost:8443` | What browsers and `hubctl` use. Must be `https://`, with no path |
 | `HUB_AGENT_URL` | `HUB_PUBLIC_URL` | What agents dial. Must be `https://` |
 | `HUB_AGENT_CA_FILE` | empty | PEM bundle agents and clients need to trust the gateway (private CA). Certificates only: a private key is refused, because this file is served publicly |
-| `HUB_ALLOW_INSECURE_HTTP` | `false` | Allows `http://` public and agent URLs. **Go tests only** |
-| `HUB_INTERNAL_URL` | `http://127.0.0.1:<port>` | Loopback URL the web shell's kubeconfig uses |
+| `HUB_ALLOW_INSECURE_HTTP` | `false` | Allows `http://` public, agent and internal URLs. **Go tests only** |
+| `HUB_INTERNAL_URL` | `HUB_PUBLIC_URL` | The hub URL in the web shell's kubeconfig. Must be `https://`: kubectl won't send its token over plain http, so a loopback `http://` URL is refused at startup. It must be reachable from inside the hub container and covered by the gateway's certificate; `HUB_AGENT_CA_FILE` goes into the kubeconfig as `certificate-authority-data`. Compose and `dev-up.sh` use `https://gateway:8443` |
 | `HUB_DATA_DIR` | `./data` | Holds `hub.db` (SQLite). Created with mode 0700 |
 | `HUB_AGENT_IMAGE` | `hub-agent:dev` | Image in the agent install manifest |
 | `HUB_MOCK_IMAGE` | `hub-mockllm:dev` | Image for the `mock` runtime |

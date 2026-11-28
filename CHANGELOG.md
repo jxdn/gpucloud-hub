@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The web shell's kubeconfig uses HTTPS (doc 11 §2.5): kubectl v1.37 refuses to send a bearer
+  token to a plain `http://` server, so the old loopback default (`http://127.0.0.1:<port>`)
+  made every shell command fail with 401. `HUB_INTERNAL_URL` now defaults to `HUB_PUBLIC_URL`
+  and must be `https://` (the hub refuses to start otherwise) unless `HUB_ALLOW_INSECURE_HTTP`
+  is set (Go tests only). `HUB_AGENT_CA_FILE` still goes into the kubeconfig as
+  `certificate-authority-data`. **Deployments where the public URL isn't reachable from inside
+  the hub container must set it**, e.g. compose: `HUB_INTERNAL_URL=https://gateway:8443`.
+
 - Per-user API token cap (doc 10 §7, open item from AUTH-05): at most
   `auth.MaxActiveTokensPerUser` (50) non-ephemeral, unexpired tokens per user. Over the cap,
   `POST /api/v1/tokens` and `POST /api/v1/auth/token` answer `409 conflict` ("revoke an old token

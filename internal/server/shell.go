@@ -136,9 +136,10 @@ func (s *Server) webShell(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// shellCAData is the CA the shell's kubectl trusts for an https
-// HUB_INTERNAL_URL. Normally that URL is loopback http inside the hub's
-// container (doc 11 §2.5), and none is needed.
+// shellCAData is the CA the shell's kubectl trusts for HUB_INTERNAL_URL,
+// which config requires to be https (doc 11 §2.5): HUB_AGENT_CA_FILE, or none
+// when the gateway's certificate is publicly trusted. Only Go tests, with
+// HUB_ALLOW_INSECURE_HTTP, run an http:// URL, which needs no CA.
 func (s *Server) shellCAData() []byte {
 	if strings.HasPrefix(s.cfg.InternalURL, "https://") {
 		return s.cfg.AgentCAPEM

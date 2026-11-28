@@ -34,7 +34,7 @@ func TestDefaults(t *testing.T) {
 		ListenAddr:       "127.0.0.1:8080",
 		PublicURL:        "https://localhost:8443",
 		AgentURL:         "https://localhost:8443",
-		InternalURL:      "http://127.0.0.1:8080",
+		InternalURL:      "https://localhost:8443",
 		DataDir:          "./data",
 		AgentImage:       "hub-agent:dev",
 		MockImage:        "hub-mockllm:dev",
@@ -99,7 +99,7 @@ func TestAllSet(t *testing.T) {
 		"HUB_LISTEN_ADDR":         "0.0.0.0:9090",
 		"HUB_PUBLIC_URL":          "https://10-0-0-5.sslip.io/",
 		"HUB_AGENT_URL":           "https://10.0.0.5:443",
-		"HUB_INTERNAL_URL":        "http://127.0.0.1:9090",
+		"HUB_INTERNAL_URL":        "https://gateway:8443/",
 		"HUB_AGENT_CA_FILE":       ca,
 		"HUB_DATA_DIR":            "/var/lib/hub",
 		"HUB_AGENT_IMAGE":         "ghcr.io/jxdn/gpucloud-agent:v0.1.0",
@@ -115,7 +115,7 @@ func TestAllSet(t *testing.T) {
 	require.Equal(t, "0.0.0.0:9090", c.ListenAddr)
 	require.Equal(t, "https://10-0-0-5.sslip.io", c.PublicURL, "trailing slash removed")
 	require.Equal(t, "https://10.0.0.5:443", c.AgentURL)
-	require.Equal(t, "http://127.0.0.1:9090", c.InternalURL)
+	require.Equal(t, "https://gateway:8443", c.InternalURL, "trailing slash removed")
 	require.Equal(t, ca, c.AgentCAFile)
 	require.Contains(t, string(c.AgentCAPEM), "BEGIN CERTIFICATE")
 	require.True(t, c.EnableMockRuntime)
@@ -154,10 +154,35 @@ func TestBootstrapAdminPassword(t *testing.T) {
 	require.Empty(t, unset.BootstrapAdminPassword.String(), "unset reads as empty, not [redacted]")
 }
 
-func TestInternalURLFollowsListenPort(t *testing.T) {
-	c, err := Load(env(map[string]string{"HUB_LISTEN_ADDR": "0.0.0.0:8081"}), false)
+// HUB_INTERNAL_URL defaults to HUB_PUBLIC_URL, not to the listen address:
+// the web shell's kubectl needs https (doc 11 §2.5).
+func TestInternalURLDefaultsToPublicURL(t *testing.T) {
+	c, err := Load(env(map[string]string{"HUB_LISTEN_ADDR": "0.0.0.0:8081", "HUB_PUBLIC_URL": "https://hub.example.test"}), false)
 	require.NoError(t, err)
-	require.Equal(t, "http://127.0.0.1:8081", c.InternalURL)
+	require.Equal(t, "https://hub.example.test", c.InternalURL)
+}
+
+// kubectl refuses to send a bearer token over plain http, so an http
+// HUB_INTERNAL_URL is refused unless tests opt in.
+func TestInternalURLHTTPSRequired(t *testing.T) {
+	for _, v := range []string{"http://127.0.0.1:8080", "HTTP://127.0.0.1:8080"} {
+		_, err := Load(env(map[string]string{"HUB_INTERNAL_URL": v}), false)
+		requireProblems(t, err, "HUB_INTERNAL_URL")
+		require.ErrorContains(t, err, "must use https://")
+		require.ErrorContains(t, err, "refuses to send its token over plain http")
+	}
+
+	c, err := Load(env(map[string]string{
+		"HUB_PUBLIC_URL":          "http://127.0.0.1:8080",
+		"HUB_INTERNAL_URL":        "http://127.0.0.1:9090",
+		"HUB_ALLOW_INSECURE_HTTP": "true",
+	}), false)
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:9090", c.InternalURL)
+
+	c, err = Load(env(map[string]string{"HUB_PUBLIC_URL": "http://127.0.0.1:8080", "HUB_ALLOW_INSECURE_HTTP": "true"}), false)
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:8080", c.InternalURL, "tests: follows the http public URL")
 }
 
 func TestLogFormatAuto(t *testing.T) {
@@ -201,7 +226,9 @@ func TestInvalidValues(t *testing.T) {
 		"public url bad label":    {map[string]string{"HUB_PUBLIC_URL": "https://-hub.example.test"}, []string{"HUB_PUBLIC_URL"}},
 		"agent url odd host":      {map[string]string{"HUB_AGENT_URL": "https://hub$(id)"}, []string{"HUB_AGENT_URL"}},
 		"internal url bad":        {map[string]string{"HUB_INTERNAL_URL": "127.0.0.1:8080"}, []string{"HUB_INTERNAL_URL"}},
-		"internal url with path":  {map[string]string{"HUB_INTERNAL_URL": "http://127.0.0.1:8080/x"}, []string{"HUB_INTERNAL_URL"}},
+		"internal url with path":  {map[string]string{"HUB_INTERNAL_URL": "https://gateway:8443/x"}, []string{"HUB_INTERNAL_URL"}},
+		"internal url other":      {map[string]string{"HUB_INTERNAL_URL": "ws://gateway:8443"}, []string{"HUB_INTERNAL_URL"}},
+		"internal url odd host":   {map[string]string{"HUB_INTERNAL_URL": "https://hub$(id)"}, []string{"HUB_INTERNAL_URL"}},
 		"listen addr no port":     {map[string]string{"HUB_LISTEN_ADDR": "127.0.0.1"}, []string{"HUB_LISTEN_ADDR"}},
 		"listen addr bad port":    {map[string]string{"HUB_LISTEN_ADDR": ":99999"}, []string{"HUB_LISTEN_ADDR"}},
 		"bool":                    {map[string]string{"HUB_ENABLE_MOCK_RUNTIME": "yes please"}, []string{"HUB_ENABLE_MOCK_RUNTIME"}},

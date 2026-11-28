@@ -70,8 +70,9 @@ LABEL org.opencontainers.image.title="gpucloud-hub" \
 	org.opencontainers.image.version="${VERSION}" \
 	org.opencontainers.image.revision="${COMMIT}"
 # HUB_SHELL_BIN_DIR is the hub's default, set here so the image documents it.
-# HUB_INTERNAL_URL is left to its default, http://127.0.0.1:<HUB_LISTEN_ADDR port>
-# (loopback inside the container, used by the web shell's kubeconfig).
+# HUB_INTERNAL_URL (the web shell's kubeconfig) defaults to HUB_PUBLIC_URL and
+# must be https; deployments set it when that URL isn't reachable from inside
+# the container (compose: https://gateway:8443).
 ENV HUB_LISTEN_ADDR=0.0.0.0:8080 \
 	HUB_DATA_DIR=/data \
 	HUB_SHELL_BIN_DIR=/opt/hub-shell/bin

@@ -113,10 +113,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
 	}
-	if cfg.InternalURL == "http://127.0.0.1:0" { // derived from port 0: use the port we got
-		_, port, _ := net.SplitHostPort(ln.Addr().String())
-		cfg.InternalURL = "http://127.0.0.1:" + port
-	}
 
 	log.Info("hub starting",
 		slog.String("version", version.String()),

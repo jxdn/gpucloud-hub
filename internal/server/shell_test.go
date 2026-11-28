@@ -50,8 +50,9 @@ type shellFixture struct {
 }
 
 type shellOpts struct {
-	max  int
-	idle time.Duration
+	max   int
+	idle  time.Duration
+	agent http.Handler // what the fake agent serves besides /healthz; nil = nothing
 }
 
 func newShellFixture(t *testing.T, o shellOpts) *shellFixture {
@@ -75,7 +76,7 @@ func newShellFixture(t *testing.T, o shellOpts) *shellFixture {
 		KillGrace: 500 * time.Millisecond, Log: f.h.srv.log,
 	})
 	f.cluster = f.h.createCluster(t, "edge-1")
-	startFakeAgent(t, f.h, f.cluster.Cluster.ID, f.cluster.Token)
+	startFakeAgentWith(t, f.h, f.cluster.Cluster.ID, f.cluster.Token, o.agent)
 	f.h.waitStatus(t, f.cluster.Cluster.ID, api.ClusterConnected, 5*time.Second)
 	return f
 }
