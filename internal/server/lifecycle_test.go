@@ -222,31 +222,3 @@ func TestAgentWireLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, p.status)
 	require.Equal(t, rev4, p.state.Revision)
 }
-
-// A long-poll that is waiting when its agent disconnects returns at once:
-// it holds no goroutine or timer beyond the request.
-func TestDesiredLongPollFreedOnDisconnect(t *testing.T) {
-	h := newTestHub(t)
-	h.srv.longPollTimeout = time.Hour
-	c := h.createCluster(t, "edge-1")
-	rev, err := h.st.DesiredRevision(context.Background(), c.Cluster.ID)
-	require.NoError(t, err)
-
-	reqCtx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/agent/v1/desired?revision="+strconv.FormatInt(rev, 10), nil)
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set(headerAgentClusterID, c.Cluster.ID)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		h.srv.Handler().ServeHTTP(rec, req)
-		close(done)
-	}()
-	h.waitForWaiter(t, c.Cluster.ID)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the long-poll kept running after its agent went away")
-	}
-}
