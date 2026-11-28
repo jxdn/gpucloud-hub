@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Web shell shutdown always sends its close frame (`1001`, "hub shutting down"): the output
+  pump wrote with the session context, which `Shutdown` cancels, and coder/websocket drops the
+  TCP connection when a write's context ends, so a shell that printed anything while being
+  stopped made the browser see "connection lost" (the flaky `TestWebShellShutdown` in CI). The
+  pumps and the ready/banner writes no longer use that context; a browser that stops reading
+  is dropped after a bounded wait instead. A shell still running after the kill grace has its
+  PTY master closed before SIGKILL, so it can be reaped at once even when nobody drains its
+  output (it used to wait out the 5 s reap timeout on macOS).
+
 - The web shell's kubeconfig uses HTTPS (doc 11 §2.5): kubectl v1.37 refuses to send a bearer
   token to a plain `http://` server, so the old loopback default (`http://127.0.0.1:<port>`)
   made every shell command fail with 401. `HUB_INTERNAL_URL` now defaults to `HUB_PUBLIC_URL`

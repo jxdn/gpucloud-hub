@@ -49,13 +49,21 @@ func (p *proc) resize(cols, rows uint16) error {
 // terminate ends the shell (spec 09 §10 step 6): SIGHUP to its process group
 // (an interactive bash passes SIGHUP on to all its jobs), then, once bash has
 // exited or after grace, SIGKILL to the group and to whatever is left in the
-// session. It returns once bash has been reaped, or after reapWait.
+// session. It returns once bash has been reaped, or after reapWait. A shell
+// still running after grace has its PTY master closed before the SIGKILL.
 func (p *proc) terminate(grace time.Duration, log *slog.Logger) {
 	pgid := p.cmd.Process.Pid
 	_ = syscall.Kill(-pgid, syscall.SIGHUP)
 	select {
 	case <-p.exited:
 	case <-time.After(grace):
+		// Still running: it ignored SIGHUP, or it is blocked writing to a
+		// PTY nobody drains (the browser stopped reading, so the output
+		// pump is stuck). Closing the master fails those writes; otherwise
+		// the killed shell can't exit until the tty drains (macOS waits for
+		// that, so the reap below would time out). Its last output is lost,
+		// which is fine for a shell that had to be killed.
+		_ = p.pty.Close()
 	}
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	// bash puts each job in its own process group; a job that ignored

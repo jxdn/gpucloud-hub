@@ -195,12 +195,17 @@ func (m *Manager) Run(ctx context.Context, conn *websocket.Conn, p Params) Reaso
 		return ReasonError
 	}
 
+	// Not ctx: coder/websocket drops the TCP connection, with no close frame,
+	// when a write's context ends, and Shutdown cancels ctx. A shutdown now is
+	// seen by serve, which sends the close frame.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+	defer cancel()
 	ready, _ := json.Marshal(readyMessage{Type: "ready", Cluster: p.ClusterName})
-	if err := conn.Write(ctx, websocket.MessageText, ready); err != nil {
+	if err := conn.Write(wctx, websocket.MessageText, ready); err != nil {
 		_ = conn.CloseNow()
 		return ReasonClient
 	}
-	if err := conn.Write(ctx, websocket.MessageBinary, fmt.Appendf(nil, Banner, p.ClusterName)); err != nil {
+	if err := conn.Write(wctx, websocket.MessageBinary, fmt.Appendf(nil, Banner, p.ClusterName)); err != nil {
 		_ = conn.CloseNow()
 		return ReasonClient
 	}
@@ -223,9 +228,21 @@ type session struct {
 	proc *proc
 }
 
+// serve runs the session until it ends, then stops the shell and closes the
+// WebSocket: with a close frame (code and reason) unless the browser left.
+//
+// The pumps never write or read with ctx. coder/websocket closes the TCP
+// connection, with no close frame, when the context of a write or read in
+// progress ends (and when one starts with a context already done). ctx ends
+// on hub shutdown, and the shell usually prints something as it gets SIGHUP,
+// so writing with ctx would make browsers see "connection lost" instead of
+// "hub shutting down". The pumps' contexts end only after notify has sent the
+// close frame (or failed to within closeWait).
 func (s *session) serve(ctx context.Context, lifetime time.Duration) Reason {
+	outCtx, stopOut := context.WithCancel(context.Background())
+	defer stopOut()
 	outDone := make(chan struct{})
-	go s.pumpOutput(ctx, outDone)
+	go s.pumpOutput(outCtx, outDone)
 
 	inCtx, stopIn := context.WithCancel(context.Background())
 	defer stopIn()
@@ -273,12 +290,23 @@ func (s *session) serve(ctx context.Context, lifetime time.Duration) Reason {
 	case <-time.After(flushWait):
 	}
 	_ = s.proc.pty.Close()
+	// With the PTY closed the output pump ends after its current write. If
+	// that write is still blocked, the browser isn't reading and couldn't
+	// take a close frame either: drop the connection (bounded wait).
+	stuck := false
+	select {
+	case <-outDone:
+	case <-time.After(closeWait):
+		stuck = true
+	}
 
-	if reason == ReasonClient {
+	switch {
+	case reason == ReasonClient, stuck:
 		_ = s.conn.CloseNow()
-	} else {
+	default:
 		s.notify(reason)
 	}
+	stopOut()
 	stopIn()
 	select {
 	case <-inDone:
@@ -299,7 +327,8 @@ func (s *session) notify(reason Reason) {
 	_ = s.conn.Close(code, string(reason))
 }
 
-// pumpOutput copies PTY output to the browser as binary frames.
+// pumpOutput copies PTY output to the browser as binary frames. ctx must not
+// be the session context (see serve).
 func (s *session) pumpOutput(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 	buf := make([]byte, outputBufBytes)
