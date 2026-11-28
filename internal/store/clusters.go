@@ -102,6 +102,22 @@ func (o ops) SetClusterStatus(ctx context.Context, id string, status api.Cluster
 	return expectOne(res, "cluster", id)
 }
 
+// DisconnectAll marks every Connected cluster Disconnected and returns how
+// many there were. The hub calls it at startup: tunnel sessions don't survive
+// a restart, so a Connected status left by the previous process is stale.
+func (o ops) DisconnectAll(ctx context.Context) (int64, error) {
+	res, err := o.db.ExecContext(ctx, `UPDATE clusters SET status = ? WHERE status = ?`,
+		api.ClusterDisconnected, api.ClusterConnected)
+	if err != nil {
+		return 0, fmt.Errorf("store: disconnect all clusters: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("store: disconnect all clusters: %w", err)
+	}
+	return n, nil
+}
+
 // UpdateClusterFacts stores an agent status report and sets last_seen_at to now.
 func (o ops) UpdateClusterFacts(ctx context.Context, id string, f ClusterFacts) error {
 	res, err := o.db.ExecContext(ctx, `UPDATE clusters SET

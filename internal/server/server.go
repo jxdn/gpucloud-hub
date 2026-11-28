@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
+	"github.com/jxdn/gpucloud-api/tunnel"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
@@ -20,10 +21,11 @@ import (
 // Timeouts (spec 09 §7.1). There is deliberately no WriteTimeout: it would cut
 // off long-polls, watches, SSE token streams, terminals and logs -f.
 const (
-	readHeaderTimeout = 10 * time.Second
-	idleTimeout       = 120 * time.Second
-	shutdownTimeout   = 10 * time.Second
-	readyTimeout      = 2 * time.Second
+	readHeaderTimeout  = 10 * time.Second
+	idleTimeout        = 120 * time.Second
+	shutdownTimeout    = 10 * time.Second
+	readyTimeout       = 2 * time.Second
+	tunnelCloseTimeout = 5 * time.Second
 )
 
 // Server holds the hub's HTTP handlers and their dependencies.
@@ -32,14 +34,16 @@ type Server struct {
 	log          *slog.Logger
 	store        *store.Store
 	auth         *auth.Service
-	publicOrigin string // origin of HUB_PUBLIC_URL, for the CSRF check
+	tunnels      *tunnel.Registry // one session per connected cluster
+	publicOrigin string           // origin of HUB_PUBLIC_URL, for the CSRF check
 	handler      http.Handler
 }
 
 // New builds the router. Routes are registered in the order of spec 09 §7.1;
-// later tasks add the inference, agent, proxy and shell routes.
-func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Service) *Server {
-	s := &Server{cfg: cfg, log: log, store: st, auth: authSvc, publicOrigin: normaliseOrigin(cfg.PublicURL)}
+// later tasks add the inference, proxy and shell routes. tunnels holds the
+// agents' sessions; the hub creates it once and injects it.
+func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Service, tunnels *tunnel.Registry) *Server {
+	s := &Server{cfg: cfg, log: log, store: st, auth: authSvc, tunnels: tunnels, publicOrigin: normaliseOrigin(cfg.PublicURL)}
 
 	r := chi.NewRouter()
 	r.Use(requestID, accessLog(log), recoverer(log))
@@ -119,8 +123,9 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 	// (spec 09 §7.1, doc 10 §8). agentAuth also guards unknown paths here.
 	r.Route(agentPrefix, func(r chi.Router) {
 		r.Use(s.agentAuth)
+		r.Get("/tunnel", s.agentTunnel) // WebSocket
 		r.Post("/status", s.agentStatus)
-		// T07: GET (WebSocket) /tunnel. T13: GET /desired.
+		// T13: GET /desired.
 	})
 
 	// Later, outside /api/v1, with their own credentials (doc 10 §8):
@@ -160,6 +165,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	s.log.Info("shutting down", slog.Duration("grace", shutdownTimeout))
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
+	// Tunnels are hijacked connections, which Shutdown neither tracks nor
+	// closes: end them here so agents reconnect to the next hub.
+	s.closeTunnels(tunnelCloseTimeout)
 	err := srv.Shutdown(shutdownCtx)
 	if errors.Is(err, context.DeadlineExceeded) {
 		s.log.Warn("requests still open after the grace period; closing them")

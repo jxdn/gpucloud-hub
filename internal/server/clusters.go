@@ -114,9 +114,9 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 // deleteCluster handles DELETE /api/v1/clusters/{id}. The row and its
 // endpoints go (cascade); events stay, including the cluster.deleted event,
 // which keeps the old cluster ID so the history can still be filtered by it.
-// Nothing is uninstalled from the cluster itself (spec 09 §6.5).
-//
-// TODO(T07): close the cluster's tunnel session.
+// Nothing is uninstalled from the cluster itself (spec 09 §6.5), but its
+// tunnel session is closed: the agent's token no longer works, so it can't
+// reconnect.
 func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	err := s.store.InTx(r.Context(), func(tx *store.Tx) error {
@@ -140,6 +140,7 @@ func (s *Server) deleteCluster(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		s.tunnels.Close(id)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

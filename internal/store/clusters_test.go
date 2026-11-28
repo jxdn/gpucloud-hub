@@ -143,3 +143,23 @@ func TestClusterDeleteCascadesToEndpointsButKeepsEvents(t *testing.T) {
 	_, err = f.s.CreateCluster(ctx, NewCluster{ID: "c-dddddddddd", Name: "edge-1", TokenHash: "x"})
 	require.NoError(t, err)
 }
+
+func TestDisconnectAll(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a, b, c := mustCluster(t, f.s, "edge-1"), mustCluster(t, f.s, "edge-2"), mustCluster(t, f.s, "edge-3")
+	require.NoError(t, f.s.SetClusterStatus(ctx, a.ID, api.ClusterConnected))
+	require.NoError(t, f.s.SetClusterStatus(ctx, b.ID, api.ClusterConnected))
+
+	n, err := f.s.DisconnectAll(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	for id, want := range map[string]api.ClusterStatus{a.ID: api.ClusterDisconnected, b.ID: api.ClusterDisconnected, c.ID: api.ClusterPending} {
+		got, err := f.s.GetCluster(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, got.Status, id)
+	}
+	n, err = f.s.DisconnectAll(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
+}

@@ -105,7 +105,8 @@ A missing or wrong token, a wrong or unknown cluster ID, and a deleted cluster a
 
 | Method | Path | Who | Result |
 |---|---|---|---|
-| `POST` | `/agent/v1/status` | the cluster's agent | `api.AgentStatus` (at most 1 MiB) → `204`. Stores the agent and Kubernetes versions, node count, allocatable GPUs, applied revision and apply error (cut to 4 KiB), and sets `lastSeenAt`. A new non-empty apply error records a `cluster.apply_error` event with actor `agent:<clusterId>`. It does not change the cluster's `status` (that follows the tunnel, T07). `400 validation` for negative or absurd counts and versions over 128 characters |
+| `GET` | `/agent/v1/tunnel` | the cluster's agent | WebSocket upgrade to the tunnel (`gpucloud-api/tunnel`; spec 09 §9.1). The cluster becomes `Connected` (event `cluster.connected`, actor `agent:<clusterId>`, with the agent's `X-Hub-Agent-Version`) and goes `Disconnected` when the session ends (`cluster.disconnected`). A second connection for the same cluster replaces the first without a disconnect. Deleting the cluster closes its session; the hub closes all sessions on shutdown and marks leftover `Connected` clusters `Disconnected` at startup. `426` without an upgrade |
+| `POST` | `/agent/v1/status` | the cluster's agent | `api.AgentStatus` (at most 1 MiB) → `204`. Stores the agent and Kubernetes versions, node count, allocatable GPUs, applied revision and apply error (cut to 4 KiB), and sets `lastSeenAt`. A new non-empty apply error records a `cluster.apply_error` event with actor `agent:<clusterId>`. It does not change the cluster's `status` (that follows the tunnel). `400 validation` for negative or absurd counts and versions over 128 characters |
 
 Connect a cluster with the `installCommand` from the create response:
 

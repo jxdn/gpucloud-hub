@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/jxdn/gpucloud-api/tunnel"
 	"github.com/jxdn/gpucloud-api/version"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
@@ -86,6 +87,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	go authSvc.RunSessionCleanup(ctx, auth.SessionCleanupInterval)
 
+	// No agent is connected to a process that just started (spec 09 §9.1).
+	if n, err := st.DisconnectAll(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		log.Info("marked clusters disconnected until their agents reconnect", slog.Int64("clusters", n))
+	}
+
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
@@ -112,7 +120,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		listening(ln.Addr().String())
 	}
 
-	if err := server.New(cfg, log, st, authSvc).Serve(ctx, ln); err != nil {
+	if err := server.New(cfg, log, st, authSvc, tunnel.NewRegistry()).Serve(ctx, ln); err != nil {
 		return err
 	}
 	log.Info("hub stopped")

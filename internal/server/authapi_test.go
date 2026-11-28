@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
+	"github.com/jxdn/gpucloud-api/tunnel"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
@@ -193,7 +194,7 @@ func TestLoginProviderUnavailable(t *testing.T) {
 	aopts.FailDelay = func(context.Context) {}
 	svc, err := auth.NewService(h.st, aopts, auth.NewLocal(h.st, h.hasher, h.srv.log), failingProvider{})
 	require.NoError(t, err)
-	srv := httptest.NewServer(New(h.srv.cfg, h.srv.log, h.st, svc).Handler())
+	srv := httptest.NewServer(New(h.srv.cfg, h.srv.log, h.st, svc, tunnel.NewRegistry()).Handler())
 	t.Cleanup(srv.Close)
 
 	resp, err := http.Post(srv.URL+"/api/v1/auth/login", "application/json",

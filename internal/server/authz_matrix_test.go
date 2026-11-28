@@ -67,6 +67,7 @@ var routeMatrix = []struct {
 	{http.MethodPost, "/api/v1/users/{id}/reset-password", admin},
 	{http.MethodDelete, "/api/v1/users/{id}", admin},
 
+	{http.MethodGet, "/agent/v1/tunnel", agentAuth},
 	{http.MethodPost, "/agent/v1/status", agentAuth},
 }
 

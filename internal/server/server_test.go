@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/ids"
+	"github.com/jxdn/gpucloud-api/tunnel"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
@@ -79,7 +80,7 @@ func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 	svc, err := auth.NewService(st, aopts, local)
 	require.NoError(t, err)
 
-	h := &testHub{srv: New(cfg, log, st, svc), st: st, auth: svc, hasher: hasher, logs: logs}
+	h := &testHub{srv: New(cfg, log, st, svc, tunnel.NewRegistry()), st: st, auth: svc, hasher: hasher, logs: logs}
 	h.admin = h.addUser(t, "admin", api.RoleAdmin)
 	h.adminToken = h.newToken(t, h.admin.ID, "test-admin")
 	h.http = httptest.NewServer(h.srv.Handler())

@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/ids"
+	"github.com/jxdn/gpucloud-api/tunnel"
 
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -19,16 +19,14 @@ import (
 // never by a user (doc 10 §8).
 const (
 	agentPrefix          = "/agent/v1"
-	headerAgentClusterID = "X-Hub-Cluster-ID"
+	headerAgentClusterID = tunnel.HeaderClusterID
 )
 
-// Limits on what an agent may report. The request body as a whole is capped
-// by decodeJSON (maxBodyBytes).
+// Limits on what an agent may report, beyond api.AgentStatus.Validate. The
+// request body as a whole is capped by decodeJSON (maxBodyBytes).
 const (
-	maxAgentVersionLen = 128  // agentVersion, kubernetesVersion
 	maxApplyErrorBytes = 4096 // longer apply errors are cut, not refused: the facts still count
 	maxEventApplyError = 1024 // the part of an apply error quoted in a cluster.apply_error event
-	maxReportedCount   = 1e6  // nodes or GPUs; anything larger is a bug
 	agentAuthFailedMsg = "agent authentication failed: the token or cluster ID was rejected; re-install the agent from the portal"
 )
 
@@ -92,7 +90,7 @@ func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &st) {
 		return
 	}
-	if err := checkAgentStatus(st); err != nil {
+	if err := st.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, api.CodeValidation, err.Error())
 		return
 	}
@@ -131,30 +129,6 @@ func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// checkAgentStatus refuses reports no real agent sends.
-func checkAgentStatus(st api.AgentStatus) error {
-	var problems []string
-	if len(st.AgentVersion) > maxAgentVersionLen {
-		problems = append(problems, fmt.Sprintf("agentVersion: at most %d characters", maxAgentVersionLen))
-	}
-	if len(st.KubernetesVersion) > maxAgentVersionLen {
-		problems = append(problems, fmt.Sprintf("kubernetesVersion: at most %d characters", maxAgentVersionLen))
-	}
-	if st.NodeCount < 0 || st.NodeCount > maxReportedCount {
-		problems = append(problems, "nodeCount: must be between 0 and 1000000")
-	}
-	if st.GPUAllocatable < 0 || st.GPUAllocatable > maxReportedCount {
-		problems = append(problems, "gpuAllocatable: must be between 0 and 1000000")
-	}
-	if st.AppliedRevision < 0 {
-		problems = append(problems, "appliedRevision: must not be negative")
-	}
-	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, "; "))
-	}
-	return nil
 }
 
 // truncateUTF8 cuts s to at most n bytes without splitting a character.

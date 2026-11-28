@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- T07: `GET /agent/v1/tunnel` (agent auth) wires in the `gpucloud-api/tunnel` library: a
+  `tunnel.Registry` injected into `server.New` holds one session per cluster; connect sets
+  `Connected` and records `cluster.connected`, the session's end sets `Disconnected` and records
+  `cluster.disconnected` (actor `agent:<clusterId>`, only when the status changes); a duplicate
+  connection replaces the old session without a disconnect. Deleting a cluster closes its
+  session. Shutdown closes every tunnel and waits up to 5 s for the disconnects to be recorded;
+  startup marks clusters left `Connected` as `Disconnected` (`store.DisconnectAll`). Status
+  reports are validated with `api.AgentStatus.Validate`. Needs gpucloud-api v0.3.0.
 - T06: `POST /agent/v1/status` behind a reusable agent auth middleware (`Authorization: Bearer`
   agent token + `X-Hub-Cluster-ID`, SHA-256 compared in constant time, one `401` for every
   failure, unknown paths under `/agent/v1` included). It stores the cluster facts and
