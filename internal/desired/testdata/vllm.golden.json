@@ -1,0 +1,158 @@
+[
+  {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "inf-demo",
+      "namespace": "hub-workloads",
+      "labels": {
+        "app.kubernetes.io/managed-by": "hub",
+        "app.kubernetes.io/name": "inference",
+        "hub.local/endpoint-id": "ep-abcdefghij",
+        "hub.local/endpoint-name": "demo",
+        "hub.local/managed": "true"
+      },
+      "annotations": {
+        "hub.local/spec-hash": "7ccca0daec3920c0905e9e400a2e74085ef7cc7eed515f43087ca818804c453d"
+      }
+    },
+    "spec": {
+      "replicas": 1,
+      "selector": {
+        "matchLabels": {
+          "hub.local/endpoint-id": "ep-abcdefghij"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "hub",
+            "app.kubernetes.io/name": "inference",
+            "hub.local/endpoint-id": "ep-abcdefghij",
+            "hub.local/endpoint-name": "demo",
+            "hub.local/managed": "true"
+          }
+        },
+        "spec": {
+          "terminationGracePeriodSeconds": 30,
+          "containers": [
+            {
+              "name": "server",
+              "image": "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e",
+              "args": [
+                "--model",
+                "Qwen/Qwen2.5-1.5B-Instruct",
+                "--served-model-name",
+                "demo",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8000"
+              ],
+              "ports": [
+                {
+                  "name": "http",
+                  "containerPort": 8000,
+                  "protocol": "TCP"
+                }
+              ],
+              "resources": {
+                "requests": {
+                  "cpu": "4",
+                  "memory": "16Gi",
+                  "nvidia.com/gpu": "1"
+                },
+                "limits": {
+                  "nvidia.com/gpu": "1"
+                }
+              },
+              "volumeMounts": [
+                {
+                  "name": "dshm",
+                  "mountPath": "/dev/shm"
+                },
+                {
+                  "name": "hf-cache",
+                  "mountPath": "/root/.cache/huggingface"
+                }
+              ],
+              "startupProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": "http"
+                },
+                "periodSeconds": 10,
+                "failureThreshold": 180
+              },
+              "readinessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": "http"
+                },
+                "periodSeconds": 10,
+                "failureThreshold": 3
+              },
+              "livenessProbe": {
+                "httpGet": {
+                  "path": "/health",
+                  "port": "http"
+                },
+                "periodSeconds": 20,
+                "failureThreshold": 6
+              }
+            }
+          ],
+          "tolerations": [
+            {
+              "key": "nvidia.com/gpu",
+              "operator": "Exists",
+              "effect": "NoSchedule"
+            }
+          ],
+          "volumes": [
+            {
+              "name": "dshm",
+              "emptyDir": {
+                "medium": "Memory",
+                "sizeLimit": "8Gi"
+              }
+            },
+            {
+              "name": "hf-cache",
+              "emptyDir": {}
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {
+      "name": "inf-demo",
+      "namespace": "hub-workloads",
+      "labels": {
+        "app.kubernetes.io/managed-by": "hub",
+        "app.kubernetes.io/name": "inference",
+        "hub.local/endpoint-id": "ep-abcdefghij",
+        "hub.local/endpoint-name": "demo",
+        "hub.local/managed": "true"
+      }
+    },
+    "spec": {
+      "type": "ClusterIP",
+      "selector": {
+        "hub.local/endpoint-id": "ep-abcdefghij"
+      },
+      "ports": [
+        {
+          "name": "http",
+          "port": 8000,
+          "targetPort": "http",
+          "protocol": "TCP"
+        }
+      ]
+    }
+  }
+]
