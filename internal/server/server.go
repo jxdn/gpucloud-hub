@@ -115,8 +115,15 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		})
 	})
 
+	// Agent API: the cluster's agent token and X-Hub-Cluster-ID, never a user
+	// (spec 09 §7.1, doc 10 §8). agentAuth also guards unknown paths here.
+	r.Route(agentPrefix, func(r chi.Router) {
+		r.Use(s.agentAuth)
+		r.Post("/status", s.agentStatus)
+		// T07: GET (WebSocket) /tunnel. T13: GET /desired.
+	})
+
 	// Later, outside /api/v1, with their own credentials (doc 10 §8):
-	//   T07/T08: /agent/v1/*: the cluster's agent token and X-Hub-Cluster-ID, no user.
 	//   T08: /k8s/{clusterId}/*: bearer API token only (no cookie), any role;
 	//        Kubernetes RBAC limits it through impersonation (doc 10 §9).
 	//   T15: /ep/{endpointId}/*: bearer API token or session cookie, any role.

@@ -20,6 +20,7 @@ type access int
 const (
 	public      access = iota // no credentials
 	agentToken                // the cluster's install token in the query; user credentials don't count
+	agentAuth                 // the cluster's agent token as a bearer plus X-Hub-Cluster-ID; user credentials don't count
 	sessionOnly               // any role, but only with a browser session
 	viewer                    // at least this role, session or token
 	operator
@@ -27,7 +28,7 @@ const (
 )
 
 func (a access) String() string {
-	return [...]string{"public", "agent token", "session only", "viewer", "operator", "admin"}[a]
+	return [...]string{"public", "agent token", "agent auth", "session only", "viewer", "operator", "admin"}[a]
 }
 
 // routeMatrix is the authorization table for every route the hub registers.
@@ -65,6 +66,8 @@ var routeMatrix = []struct {
 	{http.MethodPatch, "/api/v1/users/{id}", admin},
 	{http.MethodPost, "/api/v1/users/{id}/reset-password", admin},
 	{http.MethodDelete, "/api/v1/users/{id}", admin},
+
+	{http.MethodPost, "/agent/v1/status", agentAuth},
 }
 
 // TestRouteMatrixCoversEveryRoute compares routeMatrix with the router.
@@ -150,6 +153,8 @@ func expectedOutcome(a access, c caller) string {
 		return "allowed"
 	case a == agentToken:
 		return "403" // without the install token, whoever calls
+	case a == agentAuth:
+		return "401" // without the agent token and cluster ID, whoever calls (spec 09 §7.1)
 	case c.role == "":
 		return "401"
 	case a == sessionOnly && c.method != auth.MethodSession:

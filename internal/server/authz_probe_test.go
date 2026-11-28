@@ -455,7 +455,7 @@ func TestProbeCSRFEveryUnsafeRoute(t *testing.T) {
 	}
 	n := 0
 	for _, rt := range routeMatrix {
-		if safeMethod(rt.method) || rt.access == public || rt.access == agentToken {
+		if safeMethod(rt.method) || rt.access == public || rt.access == agentToken || rt.access == agentAuth {
 			continue
 		}
 		n++
@@ -497,8 +497,8 @@ func TestProbeMustChangeGateEveryRoute(t *testing.T) {
 		"GET /api/v1/auth/me": true, "POST /api/v1/auth/password": true, "POST /api/v1/auth/logout": true,
 	}
 	for _, rt := range routeMatrix {
-		if rt.access == public || rt.access == agentToken {
-			continue
+		if rt.access == public || rt.access == agentToken || rt.access == agentAuth {
+			continue // no user credentials: the gate doesn't apply
 		}
 		path := strings.ReplaceAll(rt.pattern, "{id}", "zz-missing")
 		for how, cred := range map[string][]string{

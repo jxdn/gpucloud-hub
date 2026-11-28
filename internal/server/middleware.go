@@ -19,7 +19,10 @@ const RequestIDHeader = "X-Request-ID"
 
 type ctxKey int
 
-const requestIDKey ctxKey = iota
+const (
+	requestIDKey    ctxKey = iota
+	agentClusterKey        // the cluster ID agentAuth authenticated
+)
 
 // incomingIDRe limits which caller-supplied request IDs are kept, so they are
 // safe to log.

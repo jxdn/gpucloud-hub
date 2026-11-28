@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- T06: `POST /agent/v1/status` behind a reusable agent auth middleware (`Authorization: Bearer`
+  agent token + `X-Hub-Cluster-ID`, SHA-256 compared in constant time, one `401` for every
+  failure, unknown paths under `/agent/v1` included). It stores the cluster facts and
+  `last_seen_at` (spec 09 §9.4 step 1) and records `cluster.apply_error` with actor
+  `agent:<clusterId>` when a new apply error arrives; the cluster status is left to the tunnel.
+  The authorization matrix gains an `agent auth` access level; the CSRF and password-change
+  probes skip agent routes.
 - AUTH-05: per-route roles (doc 10 §2) with `requireRole`: cluster reads, events and the CA info
   for viewers; cluster create and delete for admins. A generated authorization matrix test calls
   every registered route as anonymous, viewer, operator and admin (token and session) and fails

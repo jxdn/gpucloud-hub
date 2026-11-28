@@ -97,6 +97,16 @@ Clusters, events and CA:
 | `GET` | `/api/v1/system/ca` | viewer | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
 | `GET` | `/ca.pem` | public | The same CA bundle as a download; `404` when none is set |
 
+Agent API (spec 09 §7.1, §9), used only by the in-cluster agent. Every route needs
+`Authorization: Bearer <agent token>` and `X-Hub-Cluster-ID: <clusterId>`; the hub compares the
+token's SHA-256 with the stored hash in constant time. User sessions and API tokens don't count.
+A missing or wrong token, a wrong or unknown cluster ID, and a deleted cluster all get the same
+`401 unauthenticated`, for unknown paths too. The token is never logged.
+
+| Method | Path | Who | Result |
+|---|---|---|---|
+| `POST` | `/agent/v1/status` | the cluster's agent | `api.AgentStatus` (at most 1 MiB) → `204`. Stores the agent and Kubernetes versions, node count, allocatable GPUs, applied revision and apply error (cut to 4 KiB), and sets `lastSeenAt`. A new non-empty apply error records a `cluster.apply_error` event with actor `agent:<clusterId>`. It does not change the cluster's `status` (that follows the tunnel, T07). `400 validation` for negative or absurd counts and versions over 128 characters |
+
 Connect a cluster with the `installCommand` from the create response:
 
 ```bash
