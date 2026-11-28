@@ -90,6 +90,7 @@ var routeMatrix = slices.Concat([]route{
 
 	{http.MethodPost, "/api/v1/clusters", admin},
 	{http.MethodDelete, "/api/v1/clusters/{id}", admin},
+	{http.MethodGet, "/api/v1/clusters/{id}/shell", admin}, // WebSocket; plus the Origin check for cookies
 	{http.MethodGet, "/api/v1/admin/tokens", admin},
 	{http.MethodGet, "/api/v1/users", admin},
 	{http.MethodPost, "/api/v1/users", admin},

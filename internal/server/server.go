@@ -16,6 +16,7 @@ import (
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/desired"
+	"github.com/jxdn/gpucloud-hub/internal/shell"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
@@ -44,6 +45,8 @@ type Server struct {
 	// longPollTimeout is how long GET /agent/v1/desired waits for a change
 	// before answering 204 (spec 09 §9.2). Tests shorten it.
 	longPollTimeout time.Duration
+
+	shells *shell.Manager // web terminal sessions (spec 09 §10); tests replace it
 }
 
 // New builds the router. Routes are registered in the order of spec 09 §7.1;
@@ -59,6 +62,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		publicOrigin:    normaliseOrigin(cfg.PublicURL),
 		longPollTimeout: defaultLongPollTimeout,
 	}
+	s.shells = s.newShellManager()
 
 	r := chi.NewRouter()
 	r.Use(requestID, accessLog(log), recoverer(log))
@@ -135,8 +139,9 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Delete("/users/{id}", s.deleteUser)
 
 				// AUTH-09: GET /auth/providers/status: admin.
-				// T20: GET (WebSocket) /clusters/{id}/shell: admin; the csrf
-				// middleware already checks the Origin of the upgrade.
+				// Web shell (WebSocket): the csrf middleware above checks the
+				// Origin of a cookie-authenticated upgrade (doc 10 §6, §9.4).
+				r.Get("/clusters/{id}/shell", s.webShell)
 			})
 		})
 	})
@@ -205,6 +210,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	// Tunnels are hijacked connections, which Shutdown neither tracks nor
 	// closes: end them here so agents reconnect to the next hub.
 	s.closeTunnels(tunnelCloseTimeout)
+	s.shells.Shutdown(shellCloseTimeout) // hijacked too: kill the shells, delete their tokens
 	err := srv.Shutdown(shutdownCtx)
 	if errors.Is(err, context.DeadlineExceeded) {
 		s.log.Warn("requests still open after the grace period; closing them")

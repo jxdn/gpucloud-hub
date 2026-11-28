@@ -101,6 +101,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		log.Info("marked clusters disconnected until their agents reconnect", slog.Int64("clusters", n))
 	}
 
+	// Web shells live in this process: a web-shell token in the database was
+	// left by a hub that stopped without ending its shells (doc 10 §9.4).
+	if n, err := st.DeleteEphemeralAPITokens(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		log.Info("deleted web-shell tokens left by a previous run", slog.Int64("tokens", n))
+	}
+
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
