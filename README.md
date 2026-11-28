@@ -53,7 +53,7 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_AGENT_URL` | `HUB_PUBLIC_URL` | What agents dial. Must be `https://` |
 | `HUB_AGENT_CA_FILE` | empty | PEM bundle agents and clients need to trust the gateway (private CA). Certificates only: a private key is refused, because this file is served publicly |
 | `HUB_ALLOW_INSECURE_HTTP` | `false` | Allows `http://` public, agent and internal URLs. **Go tests only** |
-| `HUB_INTERNAL_URL` | `HUB_PUBLIC_URL` | The hub URL in the web shell's kubeconfig. Must be `https://`: kubectl won't send its token over plain http, so a loopback `http://` URL is refused at startup. It must be reachable from inside the hub container and covered by the gateway's certificate; `HUB_AGENT_CA_FILE` goes into the kubeconfig as `certificate-authority-data`. Compose and `dev-up.sh` use `https://gateway:8443` |
+| `HUB_INTERNAL_URL` | `HUB_PUBLIC_URL` | The hub URL in the web shell's kubeconfig. Must be `https://`: kubectl won't send its token over plain http, so a loopback `http://` URL is refused at startup. It must be reachable from inside the hub container and covered by the gateway's certificate; `HUB_AGENT_CA_FILE` goes into the kubeconfig as `certificate-authority-data`. `dev-up.sh` sets `https://gateway:8443` (inside the container `localhost` is the hub itself); compose keeps the default, because the gateway's network alias makes the public host name resolve to the gateway |
 | `HUB_DATA_DIR` | `./data` | Holds `hub.db` (SQLite). Created with mode 0700 |
 | `HUB_AGENT_IMAGE` | `hub-agent:dev` | Image in the agent install manifest |
 | `HUB_MOCK_IMAGE` | `hub-mockllm:dev` | Image for the `mock` runtime |

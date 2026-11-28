@@ -8,7 +8,8 @@
   and must be `https://` (the hub refuses to start otherwise) unless `HUB_ALLOW_INSECURE_HTTP`
   is set (Go tests only). `HUB_AGENT_CA_FILE` still goes into the kubeconfig as
   `certificate-authority-data`. **Deployments where the public URL isn't reachable from inside
-  the hub container must set it**, e.g. compose: `HUB_INTERNAL_URL=https://gateway:8443`.
+  the hub container must set it**, e.g. the local dev stack: `HUB_INTERNAL_URL=https://gateway:8443`. Compose keeps the default
+  (the public host name resolves to the gateway through its network alias).
 
 - Per-user API token cap (doc 10 §7, open item from AUTH-05): at most
   `auth.MaxActiveTokensPerUser` (50) non-ephemeral, unexpired tokens per user. Over the cap,
