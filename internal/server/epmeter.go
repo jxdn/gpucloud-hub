@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +60,11 @@ var droppedLiteLLMHeaders = []string{"X-Litellm-", "Llm_provider-"}
 
 // errMeteringAuth: LiteLLM refused the hub's derived key even after renewing it.
 var errMeteringAuth = errors.New("LiteLLM refused the hub's virtual key")
+
+// errUpstreamAuth: the upstream listener refused LiteLLM's call back, as the
+// key in LiteLLM's model entry isn't HUB_UPSTREAM_KEY (the reconciler fixes
+// that within a minute).
+var errUpstreamAuth = errors.New("the upstream listener refused LiteLLM's key: LiteLLM's model entry lacks the current HUB_UPSTREAM_KEY")
 
 // upstreamBodyError wraps a failure reading LiteLLM's response body.
 type upstreamBodyError struct{ err error }
@@ -158,9 +164,10 @@ func (s *Server) meteredProxy(w http.ResponseWriter, r *http.Request, e store.En
 			s.meteringUnavailable(w, r, e, err)
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode == http.StatusUnauthorized {
-				_ = resp.Body.Close()
-				return errMeteringAuth
+			if resp.StatusCode < 200 || resp.StatusCode > 299 {
+				if err := cleanErrorResponse(resp, e); err != nil {
+					return err
+				}
 			}
 			if err := proxy.HardenResponse(resp); err != nil {
 				return err
@@ -194,9 +201,63 @@ func (s *Server) meteringUnavailable(w http.ResponseWriter, r *http.Request, e s
 		"usage metering is unavailable, so the call was not sent; try again shortly or ask an administrator to check the LiteLLM add-on")
 }
 
+// cleanErrorResponse handles LiteLLM's error answer to a metered call. A 401
+// that is LiteLLM refusing the hub's key (still, after renewKeyTransport
+// renewed it) or the upstream listener refusing LiteLLM is errMeteringAuth
+// or errUpstreamAuth: a 503 metering_unavailable, as the client's call is
+// fine. Any other OpenAI error body gets its message cleaned of LiteLLM's
+// wording (litellm.CleanError), keeping the status. Bodies that aren't
+// OpenAI errors, or are larger than litellm.MaxErrorBody, pass through.
+func cleanErrorResponse(resp *http.Response, e store.Endpoint) error {
+	body, full, err := peekBody(resp, litellm.MaxErrorBody)
+	if err != nil {
+		_ = resp.Body.Close()
+		return upstreamBodyError{err}
+	}
+	if !full {
+		return nil
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		switch {
+		case litellm.IsAuthError(body):
+			return errMeteringAuth
+		case bytes.Contains(body, []byte(upstreamAuthHint)):
+			return errUpstreamAuth
+		}
+	}
+	if out, ok := litellm.CleanError(body, e.ID, e.Name, resp.StatusCode); ok {
+		body = out
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	resp.TransferEncoding = nil
+	return nil
+}
+
+// maxAuthErrorBody is how much of a 401 body renewKeyTransport reads to
+// tell LiteLLM's own refusal from the model server's.
+const maxAuthErrorBody = 64 << 10
+
+// peekBody reads up to n bytes of resp's body and puts them back in front of
+// the rest; full reports that they are the whole body.
+func peekBody(resp *http.Response, n int64) (head []byte, full bool, err error) {
+	head, err = io.ReadAll(io.LimitReader(resp.Body, n+1))
+	if err != nil {
+		return nil, false, err
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+	return head, int64(len(head)) <= n, nil
+}
+
 // renewKeyTransport retries a call once with a renewed key when LiteLLM
-// answers 401: its database lost the key (reset, or another
-// HUB_LITELLM_KEY_SECRET) while the hub still thought it existed.
+// refuses the key with a 401: its database lost the key (reset, or another
+// HUB_LITELLM_KEY_SECRET) while the hub still thought it existed. A 401 the
+// model server sent through LiteLLM passes on.
 type renewKeyTransport struct {
 	base  http.RoundTripper
 	body  []byte
@@ -208,7 +269,14 @@ func (t *renewKeyTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, err
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	body, full, err := peekBody(resp, maxAuthErrorBody)
+	if err != nil {
+		_ = resp.Body.Close()
+		return nil, upstreamBodyError{err}
+	}
+	if !full || !litellm.IsAuthError(body) {
+		return resp, nil // the model server's own 401, passed on by LiteLLM
+	}
 	_ = resp.Body.Close()
 	key, err := t.renew(req.Context())
 	if err != nil {

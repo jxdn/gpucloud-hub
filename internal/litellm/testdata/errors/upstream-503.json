@@ -1,0 +1,1 @@
+{"error":{"message":"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - Error code: 503 - {'error': 'inference endpoint \"ep-aaaaaaaaaa\" is not ready: phase Deploying', 'code': 'endpoint_not_ready'}\n\nLiteLLM: model group 'ep-nnnnnnnnnn' failed with the error above. No fallback was attempted.","type":"internal_server_error","param":null,"code":"503"}}

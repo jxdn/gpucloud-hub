@@ -12,6 +12,8 @@
   `GET /api/v1/system/status`. New variables: `HUB_LITELLM_URL`, `HUB_LITELLM_MASTER_KEY`,
   `HUB_LITELLM_KEY_SECRET`, `HUB_UPSTREAM_ADDR`, `HUB_UPSTREAM_URL`, `HUB_UPSTREAM_KEY`. With
   `HUB_LITELLM_URL` empty the hub behaves as before (the other five are then ignored).
+  LiteLLM's error messages reach clients without LiteLLM's wording (exception names, model
+  groups, deployments, cooldowns) and with the served model name instead of the endpoint ID.
 
 - Web shell shutdown always sends its close frame (`1001`, "hub shutting down"): the output
   pump wrote with the session context, which `Shutdown` cancels, and coder/websocket drops the

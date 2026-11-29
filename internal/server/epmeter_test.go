@@ -9,6 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -181,7 +184,8 @@ func (f *fakeLiteLLM) openAI(w http.ResponseWriter, r *http.Request, b []byte) {
 	models := f.models
 	f.mu.Unlock()
 	if !keyOK {
-		jsonTo(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": "Authentication Error, invalid key"}})
+		jsonTo(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{
+			"message": "Authentication Error, Invalid API key provided.", "type": "token_not_found_in_db", "param": "key", "code": "401"}})
 		return
 	}
 	var req map[string]any
@@ -500,6 +504,102 @@ type refuseAll struct{}
 func (refuseAll) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{},
 		Body: io.NopCloser(strings.NewReader(`{"error":{"message":"Authentication Error"}}`))}, nil
+}
+
+// answerWith is a transport to LiteLLM that gives one fixed answer and
+// counts the calls.
+type answerWith struct {
+	status int
+	ctype  string
+	body   string
+	calls  *int
+}
+
+func (a answerWith) RoundTrip(*http.Request) (*http.Response, error) {
+	*a.calls++
+	return &http.Response{StatusCode: a.status, Header: http.Header{"Content-Type": {a.ctype}},
+		Body: io.NopCloser(strings.NewReader(a.body)), ContentLength: int64(len(a.body))}, nil
+}
+
+// capturedError is a LiteLLM error body captured from the pinned image,
+// with the endpoint ID it named replaced by want.
+func capturedError(t *testing.T, name, id, want string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "litellm", "testdata", "errors", name+".json"))
+	require.NoError(t, err)
+	return strings.ReplaceAll(strings.TrimSpace(string(b)), id, want)
+}
+
+// Spec 12 §3.4: LiteLLM's error answers keep their status and OpenAI shape,
+// but their message loses LiteLLM's wording and the endpoint ID. LiteLLM's
+// own 401 renews the key, and the upstream listener's 401 is a 503 (neither
+// is the client's fault); the model server's 401 passes on. Bodies that
+// aren't JSON pass through.
+func TestMeteredCallCleansLiteLLMErrors(t *testing.T) {
+	h := newMeteredHub(t, newFakeOpenAI())
+	h.setPhase(t, api.PhaseReady)
+	call := func(a answerWith, stream bool) *http.Response {
+		h.srv.meterTransport = a
+		body := `{"messages":[{"role":"user","content":"Hello"}]}`
+		if stream {
+			body = `{"stream":true,"messages":[{"role":"user","content":"Hello"}]}`
+		}
+		return h.send(t, http.MethodPost, "/ep/"+h.epID+"/v1/chat/completions", body, "Authorization", "Bearer "+h.adminToken)
+	}
+	const jsonType = "application/json"
+
+	for _, stream := range []bool{false, true} {
+		n := 0
+		resp := call(answerWith{400, jsonType, capturedError(t, "context-window", "ep-bbbbbbbbbb", h.epID), &n}, stream)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		b := readBody(t, resp)
+		require.Equal(t, strconv.Itoa(len(b)), resp.Header.Get("Content-Length"))
+		require.Equal(t, `{"error":{"code":"400","message":"This model's maximum context length is 2048 tokens. However, you requested 4000 tokens.","param":null,"type":"invalid_request_error"}}`, b)
+	}
+
+	n := 0
+	resp := call(answerWith{503, jsonType, capturedError(t, "upstream-503", "ep-aaaaaaaaaa", h.epID), &n}, false)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	e := readOpenAIErrorAny(t, resp)
+	require.Equal(t, `inference endpoint "tiny" is not ready: phase Deploying`, e["message"])
+	require.Equal(t, "503", e["code"])
+
+	n = 0
+	resp = call(answerWith{401, jsonType, capturedError(t, "upstream-listener-401", "ep-uuuuuuuuuu", h.epID), &n}, false)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	require.Equal(t, api.CodeMeteringUnavailable, readOpenAIErrorAny(t, resp)["code"])
+	require.Equal(t, 1, n, "the upstream listener's 401 doesn't renew the key")
+
+	n = 0
+	modelAuth := strings.Replace(capturedError(t, "upstream-listener-401", "ep-uuuuuuuuuu", h.epID),
+		"the upstream listener needs Authorization: REDACTED", "Incorrect API key provided", 1)
+	resp = call(answerWith{401, jsonType, modelAuth, &n}, false)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	e = readOpenAIErrorAny(t, resp)
+	require.Equal(t, "Incorrect API key provided", e["message"])
+	require.Equal(t, "invalid_request_error", e["type"])
+	require.Equal(t, 1, n, "the model server's 401 doesn't renew the key")
+
+	n = 0
+	resp = call(answerWith{429, jsonType, capturedError(t, "cooldown", "ep-kkkkkkkkkk", h.epID), &n}, false)
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	e = readOpenAIErrorAny(t, resp)
+	require.Equal(t, "rate_limit_error", e["type"])
+	require.NotContains(t, e["message"], h.epID)
+
+	n = 0
+	resp = call(answerWith{502, "text/plain", "upstream connect error", &n}, false)
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	require.Equal(t, "upstream connect error", readBody(t, resp))
+}
+
+func readOpenAIErrorAny(t *testing.T, resp *http.Response) map[string]any {
+	t.Helper()
+	var e struct {
+		Error map[string]any `json:"error"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&e))
+	return e.Error
 }
 
 // Spec 12 §3.5: the upstream listener needs HUB_UPSTREAM_KEY; it then does

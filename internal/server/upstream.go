@@ -41,6 +41,10 @@ func (s *Server) newUpstreamHandler(log *slog.Logger) http.Handler {
 // LiteLLM add-on is off.
 func (s *Server) UpstreamHandler() http.Handler { return s.upstream }
 
+// upstreamAuthHint starts the upstream listener's 401 message; LiteLLM keeps
+// it when it passes the 401 on (and masks what follows).
+const upstreamAuthHint = "the upstream listener needs Authorization"
+
 // upstreamAuth requires Authorization: Bearer HUB_UPSTREAM_KEY, compared in
 // constant time (over hashes, so the length doesn't leak either).
 func (s *Server) upstreamAuth(next http.Handler) http.Handler {
@@ -49,7 +53,7 @@ func (s *Server) upstreamAuth(next http.Handler) http.Handler {
 		got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
 		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_request_error", "invalid_api_key",
-				"the upstream listener needs Authorization: Bearer HUB_UPSTREAM_KEY")
+				upstreamAuthHint+": Bearer HUB_UPSTREAM_KEY")
 			return
 		}
 		next.ServeHTTP(w, r)

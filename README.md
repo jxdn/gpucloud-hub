@@ -206,7 +206,13 @@ portal's "Try it" don't change. The hub:
 - answers with the served model name in `"model"` (LiteLLM says the endpoint ID), drops
   LiteLLM's `x-litellm-*` and `llm_provider-*` headers, and streams as before. A streaming
   client that didn't ask for `stream_options.include_usage` gets no usage chunk;
-- answers `503 metering_unavailable` (OpenAI format) when LiteLLM can't take a metered call:
+- passes LiteLLM's error answers on with their status, `type`, `code` and `param`, but with
+  `error.message` cut down to what the model server said: no `litellm.*Error:` prefixes,
+  model groups, deployments, fallbacks or cooldowns, and the served model name instead of the
+  endpoint ID. A cooldown is a `429` of type `rate_limit_error`. Error bodies that aren't JSON
+  pass through;
+- answers `503 metering_unavailable` (OpenAI format) when LiteLLM can't take a metered call
+  (down, refusing the hub's key, or refused by the upstream listener):
   calls never bypass metering. Other paths (`/v1/models`, a server's own UI) go straight through
   the tunnel, unmetered. llama.cpp's non-OpenAI `/completion` and `/embedding` stay unmetered.
 

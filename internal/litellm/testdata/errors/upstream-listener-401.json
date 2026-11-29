@@ -1,0 +1,1 @@
+{"error":{"message":"litellm.BadRequestError: OpenAIException - the upstream listener needs Authorization: REDACTED\n\nLiteLLM: model group 'ep-uuuuuuuuuu' failed with the error above. No fallback was attempted.","type":"invalid_request_error","param":null,"code":"401"}}

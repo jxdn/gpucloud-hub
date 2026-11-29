@@ -1,0 +1,1 @@
+{"error":{"message":"No deployments available for selected model, Try again in 5 seconds. All deployments for selected model are in cooldown. Passed model=ep-kkkkkkkkkk. pre-call-checks=False, cooldown_list=['fc5a78d3-cdc4-4c4d-bdac-d074ec155e10']","type":"all_deployments_in_cooldown","param":null,"code":"429"}}

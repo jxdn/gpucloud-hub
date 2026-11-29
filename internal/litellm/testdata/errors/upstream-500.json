@@ -1,0 +1,1 @@
+{"error":{"message":"litellm.InternalServerError: InternalServerError: OpenAIException - internal error\n\nLiteLLM: model group 'ep-iiiiiiiiii' failed with the error above. No fallback was attempted.","type":"internal_server_error","param":null,"code":"500"}}
