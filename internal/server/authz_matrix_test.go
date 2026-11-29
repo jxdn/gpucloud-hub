@@ -81,6 +81,9 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/clusters/{id}", viewer},
 	{http.MethodGet, "/api/v1/events", viewer},
 	{http.MethodGet, "/api/v1/system/ca", viewer},
+	{http.MethodGet, "/api/v1/system/status", viewer},
+	{http.MethodGet, "/api/v1/usage", viewer},            // own usage only below admin: 403 for another userId
+	{http.MethodGet, "/api/v1/usage/export.csv", viewer}, // the same
 	{http.MethodGet, "/api/v1/runtimes", viewer},
 	{http.MethodGet, "/api/v1/inference", viewer},
 	{http.MethodGet, "/api/v1/inference/{id}", viewer},

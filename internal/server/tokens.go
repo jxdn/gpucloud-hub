@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -86,6 +87,15 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		if s.meter != nil {
+			// Best-effort (spec 12 §3.3): every call is authenticated by the
+			// hub first, so the revoked token's LiteLLM key is unusable anyway.
+			s.background.Add(1)
+			go func() {
+				defer s.background.Done()
+				s.meter.DeleteTokenKey(context.WithoutCancel(r.Context()), id)
+			}()
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

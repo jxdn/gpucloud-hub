@@ -91,7 +91,7 @@ func restart(t *testing.T, h *testHub) *testHub {
 	require.NoError(t, err)
 
 	n := &testHub{
-		srv: New(cfg, log, st, svc, tunnel.NewRegistry(), catalog, notifier), st: st, auth: svc,
+		srv: New(cfg, log, st, svc, tunnel.NewRegistry(), catalog, notifier, nil), st: st, auth: svc,
 		hasher: h.hasher, logs: logs, admin: h.admin, adminToken: h.adminToken,
 	}
 	n.http = httptest.NewServer(n.srv.Handler())

@@ -20,8 +20,13 @@ const EndpointPrefix = "/ep/"
 // svcPrefix is the agent's service proxy (gpucloud-agent internal/handler/svc.go).
 const svcPrefix = "/svc/"
 
+// UpstreamPrefix is where the hub's internal upstream listener serves
+// endpoints to LiteLLM: /upstream/{endpointId}/... (spec 12 §3.5).
+const UpstreamPrefix = "/upstream/"
+
 // Target is the in-cluster Service behind one inference endpoint.
 type Target struct {
+	Prefix     string // the incoming path prefix before {endpointId}; empty means EndpointPrefix
 	EndpointID string // the {endpointId} in the incoming path
 	Namespace  string // always hub-workloads; the agent refuses anything else
 	Service    string // inf-{name}
@@ -33,16 +38,20 @@ func (t Target) agentPath() string {
 	return svcPrefix + t.Namespace + "/" + t.Service + "/" + strconv.Itoa(t.Port)
 }
 
-// rest is what follows /ep/{endpointId} in p, at least "/".
-func (t Target) rest(p string) string {
-	r, ok := strings.CutPrefix(p, EndpointPrefix+t.EndpointID)
+// Rest is what follows {prefix}{endpointId} in p, at least "/".
+func (t Target) Rest(p string) string {
+	prefix := t.Prefix
+	if prefix == "" {
+		prefix = EndpointPrefix
+	}
+	r, ok := strings.CutPrefix(p, prefix+t.EndpointID)
 	if !ok || r == "" {
 		return "/"
 	}
 	return r
 }
 
-// Rewrite maps /ep/{endpointId}/<rest>?<query> to
+// Rewrite maps {prefix}{endpointId}/<rest>?<query> to
 // http://agent/svc/{ns}/{svc}/{port}/<rest>?<query>, keeping the escaped
 // form of <rest>, and removes the caller's credentials and every X-Hub-*
 // header: the model server must never see a hub token or session, nor a
@@ -52,10 +61,10 @@ func (t Target) Rewrite(pr *httputil.ProxyRequest) {
 	base := t.agentPath()
 	pr.Out.URL.Scheme = "http"
 	pr.Out.URL.Host = "agent"
-	pr.Out.URL.Path = base + t.rest(pr.In.URL.Path)
+	pr.Out.URL.Path = base + t.Rest(pr.In.URL.Path)
 	pr.Out.URL.RawPath = ""
 	if pr.In.URL.RawPath != "" {
-		pr.Out.URL.RawPath = base + t.rest(pr.In.URL.RawPath)
+		pr.Out.URL.RawPath = base + t.Rest(pr.In.URL.RawPath)
 	}
 	pr.Out.Host = ""
 	StripCredentials(pr.Out.Header)
@@ -86,7 +95,7 @@ func HasDotSegment(p string) bool {
 // New returns a reverse proxy for one request to t through transport (the
 // cluster's tunnel). It flushes every write at once, so server-sent token
 // streams reach the client as the model generates them (spec 09 §14), and
-// passes responses through unchanged except for the headers hardenResponse
+// passes responses through unchanged except for the headers HardenResponse
 // sets. onError answers transport failures.
 func New(t Target, transport http.RoundTripper, errLog *log.Logger,
 	onError func(http.ResponseWriter, *http.Request, error)) *httputil.ReverseProxy {
@@ -96,11 +105,11 @@ func New(t Target, transport http.RoundTripper, errLog *log.Logger,
 		FlushInterval:  -1,
 		ErrorLog:       errLog,
 		ErrorHandler:   onError,
-		ModifyResponse: hardenResponse,
+		ModifyResponse: HardenResponse,
 	}
 }
 
-// hardenResponse keeps a model server's response from acting on the hub's
+// HardenResponse keeps a model server's response from acting on the hub's
 // origin. /ep accepts the session cookie and is served on the same origin as
 // the portal, so a model server's HTML (llama.cpp's built-in web UI, or a
 // swapped image) must not run script as the visitor nor set cookies there:
@@ -109,7 +118,7 @@ func New(t Target, transport http.RoundTripper, errLog *log.Logger,
 // X-Content-Type-Options: nosniff so a JSON or text body is never sniffed as
 // HTML. ReverseProxy calls it before it writes the header, so streamed (SSE)
 // responses get the same headers before their first flush.
-func hardenResponse(resp *http.Response) error {
+func HardenResponse(resp *http.Response) error {
 	resp.Header.Del("Set-Cookie")
 	resp.Header.Set("Content-Security-Policy", "sandbox")
 	resp.Header.Set("X-Content-Type-Options", "nosniff")

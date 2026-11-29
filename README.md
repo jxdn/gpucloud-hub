@@ -70,6 +70,12 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_TOKEN_ALLOW_NO_EXPIRY` | `false` | Allow API tokens that never expire (`expiresIn: "0"`) |
 | `HUB_LOCAL_LOGIN_ENABLED` | `true` | `false` hides local login from the login page; refused until a directory provider exists |
 | `HUB_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs of the gateway. Only from these peers is `X-Forwarded-For` used for the client IP (events, login rate limits). IPv4-mapped entries (`::ffff:10.0.0.0/104`) mean their IPv4 form (`10.0.0.0/8`) |
+| `HUB_LITELLM_URL` | empty | The LiteLLM metering add-on (spec 12), e.g. `http://litellm:4000`. Empty: off, and `/ep` calls go straight to the model servers. When set, chat, completion and embedding calls go through LiteLLM, which counts their tokens; while LiteLLM is down they get a 503 `metering_unavailable`. `http://` is allowed: LiteLLM is on the internal compose network only |
+| `HUB_LITELLM_MASTER_KEY` | empty | LiteLLM's `LITELLM_MASTER_KEY`, for its admin API. Required with `HUB_LITELLM_URL` |
+| `HUB_LITELLM_KEY_SECRET` | empty | 32+ characters. Derives the LiteLLM virtual key of each API token and portal user. Required with `HUB_LITELLM_URL`; changing it orphans the existing keys (usage history stays) |
+| `HUB_UPSTREAM_ADDR` | `:8081` | With `HUB_LITELLM_URL`: the internal listener LiteLLM reaches the model servers through. Never publish it or route the gateway to it |
+| `HUB_UPSTREAM_URL` | `http://hub:8081` | With `HUB_LITELLM_URL`: how LiteLLM reaches that listener (each LiteLLM model's `api_base`) |
+| `HUB_UPSTREAM_KEY` | empty | 32+ characters. The bearer LiteLLM sends to the upstream listener. Required with `HUB_LITELLM_URL` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `auto` | `json`, `text`, or `auto` (text on a terminal, JSON otherwise) |
 
@@ -121,6 +127,9 @@ Clusters, events and CA:
 | `GET` | `/api/v1/clusters/{id}/install.yaml?token=` | the cluster's agent token | Agent install manifest (`text/yaml`). `403` if the token is missing or wrong |
 | `GET` | `/api/v1/events?clusterId=&endpointId=&actor=&type=&limit=` | viewer | Events, newest first. `limit` 1-500, default 100. Below admin, only `cluster.*` and `endpoint.*` events are listed (`auth.*`, `shell.*`, `k8s.request` and any other type are admin-only) and `ip` is empty |
 | `GET` | `/api/v1/system/ca` | viewer | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
+| `GET` | `/api/v1/system/status` | viewer | `{"litellm": {"enabled", "healthy", "message"}}`: whether the LiteLLM metering add-on is on and answers its readiness check (the portal shows "Usage metering is not enabled" from it) |
+| `GET` | `/api/v1/usage?from=&to=&groupBy=&endpointId=&userId=&model=` | viewer; own usage only below admin | `{"from", "to", "groupBy", "rows", "totals"}`: token usage per UTC day, read from LiteLLM (see "Token usage" below). Viewers and operators get their own usage (`userId` is forced; another user's is `403`); `503 metering_unavailable` with the add-on off or LiteLLM down |
+| `GET` | `/api/v1/usage/export.csv?...` | the same | The same rows as CSV (group columns, then `requests,errors,promptTokens,completionTokens,totalTokens`; no totals row). Text starting with `= + - @`, tab or CR gets a leading `'` |
 | `GET` | `/ca.pem` | public | The same CA bundle as a download; `404` when none is set |
 
 Agent API (spec 09 §7.1, §9), used only by the in-cluster agent. Every route needs
@@ -180,6 +189,31 @@ As a viewer, reads work and changes, `exec` and `port-forward` are `Forbidden` f
 
 Inference proxy (spec 09 §7.4, doc 10 §8): every endpoint's `url` is `{hub}/ep/{endpointId}/v1`,
 an OpenAI-compatible base URL.
+
+Token usage (spec 12, the LiteLLM add-on): with `HUB_LITELLM_URL` set, `POST`s to
+`/v1/chat/completions`, `/v1/completions` and `/v1/embeddings` (also without `/v1`, and with
+doubled or trailing slashes) go through LiteLLM, which counts their tokens and calls the model
+server back through the internal upstream listener (`HUB_UPSTREAM_ADDR`). URLs, tokens and the
+portal's "Try it" don't change. The hub:
+
+- sends LiteLLM the body with `"model"` set to the endpoint ID (other fields byte for byte; at
+  most 8 MiB, otherwise `413 request_too_large` in OpenAI format; a body that isn't a JSON
+  object is `400 invalid_request_body`) and the caller's derived virtual key
+  (`sk-hub-` + HMAC of the token ID, or of the user ID for portal sessions; never stored);
+- creates LiteLLM users, keys and models on first use, and keeps the models in sync (one per
+  Ready endpoint, `cooldown_time: 0`) at start, on endpoint changes and every 60 s; revoking a
+  token deletes its key, best-effort (its usage stays attributed to it);
+- answers with the served model name in `"model"` (LiteLLM says the endpoint ID), drops
+  LiteLLM's `x-litellm-*` and `llm_provider-*` headers, and streams as before. A streaming
+  client that didn't ask for `stream_options.include_usage` gets no usage chunk;
+- answers `503 metering_unavailable` (OpenAI format) when LiteLLM can't take a metered call:
+  calls never bypass metering. Other paths (`/v1/models`, a server's own UI) go straight through
+  the tunnel, unmetered. llama.cpp's non-OpenAI `/completion` and `/embedding` stay unmetered.
+
+Usage counts include failed calls (`errors`): LiteLLM records them with an estimated prompt
+token count, which the hub doesn't subtract. LiteLLM writes spend in batches, so a call shows
+up in `/api/v1/usage` about 10 seconds later. Usage of deleted endpoints, users and tokens
+stays (rows keep the IDs, without names).
 
 Endpoint `env` values are not secret: every signed-in user sees them in `GET /api/v1/inference`
 and `GET /api/v1/inference/{id}`, and every hub role can read them in the model server's

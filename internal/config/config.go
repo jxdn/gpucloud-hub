@@ -40,6 +40,15 @@ type Config struct {
 	ShellMaxSessions int           // HUB_SHELL_MAX_SESSIONS
 	ShellIdleTimeout time.Duration // HUB_SHELL_IDLE_TIMEOUT
 
+	// LiteLLM metering add-on (spec 12 §3.1). Off when LiteLLMURL is empty;
+	// then the other fields are ignored and left zero.
+	LiteLLMURL       string // HUB_LITELLM_URL: LiteLLM's internal URL, e.g. http://litellm:4000
+	LiteLLMMasterKey Secret // HUB_LITELLM_MASTER_KEY: LiteLLM's LITELLM_MASTER_KEY, for its admin API only
+	LiteLLMKeySecret Secret // HUB_LITELLM_KEY_SECRET: derives the LiteLLM virtual keys (32+ bytes)
+	UpstreamAddr     string // HUB_UPSTREAM_ADDR: the internal listener LiteLLM calls the model servers through
+	UpstreamURL      string // HUB_UPSTREAM_URL: how LiteLLM reaches that listener (the models' api_base)
+	UpstreamKey      Secret // HUB_UPSTREAM_KEY: the bearer LiteLLM sends to that listener (32+ bytes)
+
 	LogLevel  slog.Level // LOG_LEVEL: debug, info, warn, error
 	LogFormat string     // LOG_FORMAT: json or text ("auto" resolves at Load)
 
@@ -98,6 +107,10 @@ const (
 	DefaultShellBinDir      = "/opt/hub-shell/bin"
 	DefaultShellMaxSessions = 10
 	DefaultShellIdleTimeout = 30 * time.Minute
+
+	DefaultUpstreamAddr = ":8081"
+	DefaultUpstreamURL  = "http://hub:8081" // the hub's compose service name
+	MinAddonSecretLen   = 32                // bytes of HUB_LITELLM_KEY_SECRET and HUB_UPSTREAM_KEY
 
 	DefaultSessionIdleTimeout = 8 * time.Hour
 	DefaultSessionMaxAge      = 24 * time.Hour
@@ -168,6 +181,8 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 		l.fail("HUB_TOKEN_MAX_TTL: %s is longer than the API allows (%s)", c.TokenMaxTTL, DefaultTokenMaxTTL)
 	}
 
+	l.litellm(&c)
+
 	c.AgentCAFile = l.str("HUB_AGENT_CA_FILE", "")
 	if c.AgentCAFile != "" {
 		c.AgentCAPEM = l.caFile(c.AgentCAFile)
@@ -177,6 +192,52 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 		return Config{}, &Error{Problems: l.problems}
 	}
 	return c, nil
+}
+
+// litellm reads the LiteLLM add-on settings (spec 12 §3.1). They are only
+// read when HUB_LITELLM_URL is set. LiteLLM and the upstream listener live
+// on the internal compose network, which the gateway never routes to, so
+// their URLs may be plain http (spec 12 §2).
+func (l *loader) litellm(c *Config) {
+	c.LiteLLMURL = strings.TrimRight(l.str("HUB_LITELLM_URL", ""), "/")
+	if c.LiteLLMURL == "" {
+		return
+	}
+	l.serviceURL("HUB_LITELLM_URL", c.LiteLLMURL)
+	c.LiteLLMMasterKey = Secret(strings.TrimSpace(l.getenv("HUB_LITELLM_MASTER_KEY")))
+	if c.LiteLLMMasterKey == "" {
+		l.fail("HUB_LITELLM_MASTER_KEY: required when HUB_LITELLM_URL is set (LiteLLM's LITELLM_MASTER_KEY)")
+	}
+	c.LiteLLMKeySecret = l.addonSecret("HUB_LITELLM_KEY_SECRET")
+	c.UpstreamKey = l.addonSecret("HUB_UPSTREAM_KEY")
+	c.UpstreamAddr = l.str("HUB_UPSTREAM_ADDR", DefaultUpstreamAddr)
+	if _, port, err := net.SplitHostPort(c.UpstreamAddr); err != nil || port == "" {
+		l.fail("HUB_UPSTREAM_ADDR: %q must be host:port or :port", c.UpstreamAddr)
+	}
+	c.UpstreamURL = strings.TrimRight(l.str("HUB_UPSTREAM_URL", DefaultUpstreamURL), "/")
+	l.serviceURL("HUB_UPSTREAM_URL", c.UpstreamURL)
+}
+
+// serviceURL checks an internal service URL: http or https, a host, no
+// query, fragment or credentials.
+func (l *loader) serviceURL(key, v string) {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		l.fail("%s: %q must be an http:// or https:// URL with a host, such as http://litellm:4000", key, v)
+	}
+}
+
+// addonSecret reads a required add-on secret of at least MinAddonSecretLen bytes.
+func (l *loader) addonSecret(key string) Secret {
+	v := strings.TrimSpace(l.getenv(key))
+	switch {
+	case v == "":
+		l.fail("%s: required when HUB_LITELLM_URL is set; generate one with: openssl rand -base64 32", key)
+	case len(v) < MinAddonSecretLen:
+		l.fail("%s: must be at least %d characters; generate one with: openssl rand -base64 32", key, MinAddonSecretLen)
+	}
+	return Secret(v)
 }
 
 type loader struct {

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Token metering with the LiteLLM add-on (spec 12, gpucloud-api v0.7.0). With `HUB_LITELLM_URL`
+  set, metered `/ep` calls (chat, completions, embeddings) go through LiteLLM, which counts
+  their tokens; the hub keeps LiteLLM's models, users and virtual keys in sync (`internal/litellm`)
+  and serves LiteLLM the model servers on an internal upstream listener (`HUB_UPSTREAM_ADDR`,
+  bearer `HUB_UPSTREAM_KEY`). While LiteLLM is down, metered calls get `503
+  metering_unavailable`; they never bypass metering. New: `GET /api/v1/usage`,
+  `/api/v1/usage/export.csv` (viewers and operators see their own usage only) and
+  `GET /api/v1/system/status`. New variables: `HUB_LITELLM_URL`, `HUB_LITELLM_MASTER_KEY`,
+  `HUB_LITELLM_KEY_SECRET`, `HUB_UPSTREAM_ADDR`, `HUB_UPSTREAM_URL`, `HUB_UPSTREAM_KEY`. With
+  `HUB_LITELLM_URL` empty the hub behaves as before (the other five are then ignored).
+
 - Web shell shutdown always sends its close frame (`1001`, "hub shutting down"): the output
   pump wrote with the session context, which `Shutdown` cancels, and coder/websocket drops the
   TCP connection when a write's context ends, so a shell that printed anything while being

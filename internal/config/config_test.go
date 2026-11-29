@@ -212,6 +212,68 @@ func TestHTTPSRequired(t *testing.T) {
 	require.Equal(t, "http://127.0.0.1:8080", c.AgentURL)
 }
 
+func TestLiteLLM(t *testing.T) {
+	c, err := Load(env(nil), false)
+	require.NoError(t, err)
+	require.Empty(t, c.LiteLLMURL, "off by default")
+	require.Empty(t, c.UpstreamAddr)
+
+	// install.sh --no-litellm leaves the secrets in .env.hub: still off, no error.
+	c, err = Load(env(map[string]string{
+		"HUB_LITELLM_MASTER_KEY": "m", "HUB_LITELLM_KEY_SECRET": "short", "HUB_UPSTREAM_KEY": "short",
+		"HUB_UPSTREAM_ADDR": "not an address",
+	}), false)
+	require.NoError(t, err)
+	require.Empty(t, c.LiteLLMURL)
+	require.Empty(t, c.LiteLLMMasterKey)
+	require.Empty(t, c.UpstreamAddr, "no upstream listener")
+
+	key := strings.Repeat("k", MinAddonSecretLen)
+	on := map[string]string{
+		"HUB_LITELLM_URL":        "http://litellm:4000/",
+		"HUB_LITELLM_MASTER_KEY": " sk-master ",
+		"HUB_LITELLM_KEY_SECRET": key,
+		"HUB_UPSTREAM_KEY":       key + "u",
+	}
+	c, err = Load(env(on), false)
+	require.NoError(t, err)
+	require.Equal(t, "http://litellm:4000", c.LiteLLMURL, "http is fine on the internal network; trailing slash trimmed")
+	require.Equal(t, Secret("sk-master"), c.LiteLLMMasterKey)
+	require.Equal(t, Secret(key), c.LiteLLMKeySecret)
+	require.Equal(t, Secret(key+"u"), c.UpstreamKey)
+	require.Equal(t, DefaultUpstreamAddr, c.UpstreamAddr)
+	require.Equal(t, DefaultUpstreamURL, c.UpstreamURL)
+
+	on["HUB_UPSTREAM_ADDR"] = "127.0.0.1:18081"
+	on["HUB_UPSTREAM_URL"] = "https://hub.internal:18081/"
+	c, err = Load(env(on), false)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:18081", c.UpstreamAddr)
+	require.Equal(t, "https://hub.internal:18081", c.UpstreamURL)
+
+	bad := map[string]struct {
+		env  map[string]string
+		keys []string
+	}{
+		"secrets missing": {map[string]string{"HUB_LITELLM_URL": "http://litellm:4000"},
+			[]string{"HUB_LITELLM_MASTER_KEY", "HUB_LITELLM_KEY_SECRET", "HUB_UPSTREAM_KEY"}},
+		"short secrets": {map[string]string{"HUB_LITELLM_URL": "http://litellm:4000", "HUB_LITELLM_MASTER_KEY": "m",
+			"HUB_LITELLM_KEY_SECRET": "short", "HUB_UPSTREAM_KEY": "short"},
+			[]string{"HUB_LITELLM_KEY_SECRET", "HUB_UPSTREAM_KEY"}},
+		"bad urls and addr": {map[string]string{"HUB_LITELLM_URL": "litellm:4000", "HUB_LITELLM_MASTER_KEY": "m",
+			"HUB_LITELLM_KEY_SECRET": key, "HUB_UPSTREAM_KEY": key,
+			"HUB_UPSTREAM_ADDR": "8081", "HUB_UPSTREAM_URL": "http://hub:8081?x=1"},
+			[]string{"HUB_LITELLM_URL", "HUB_UPSTREAM_ADDR", "HUB_UPSTREAM_URL"}},
+	}
+	for name, tt := range bad {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(env(tt.env), false)
+			requireProblems(t, err, tt.keys...)
+			require.NotContains(t, err.Error(), "short", "secret values are never echoed")
+		})
+	}
+}
+
 func TestInvalidValues(t *testing.T) {
 	tests := map[string]struct {
 		env  map[string]string

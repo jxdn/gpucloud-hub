@@ -156,3 +156,17 @@ func TestNewHardensStreamingResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "data: one\n", line)
 }
+
+// The upstream listener's targets cut /upstream/{id} instead of /ep/{id}.
+func TestRewriteUpstreamPrefix(t *testing.T) {
+	up := testTarget
+	up.Prefix = UpstreamPrefix
+	in := httptest.NewRequest(http.MethodPost, "/upstream/"+up.EndpointID+"/v1/chat/completions?x=1", nil)
+	in.Header.Set("Authorization", "Bearer upstream-key")
+	pr := &httputil.ProxyRequest{In: in, Out: in.Clone(in.Context())}
+	up.Rewrite(pr)
+	require.Equal(t, "/svc/hub-workloads/inf-qwen-small/8000/v1/chat/completions", pr.Out.URL.Path)
+	require.Equal(t, "x=1", pr.Out.URL.RawQuery)
+	require.Empty(t, pr.Out.Header.Get("Authorization"), "the upstream key never reaches the model server")
+	require.Equal(t, "/", up.Rest("/ep/"+up.EndpointID+"/v1"), "the /ep prefix doesn't match an upstream target")
+}

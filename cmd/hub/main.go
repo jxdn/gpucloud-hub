@@ -23,6 +23,7 @@ import (
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/desired"
+	"github.com/jxdn/gpucloud-hub/internal/litellm"
 	"github.com/jxdn/gpucloud-hub/internal/server"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -75,13 +76,34 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err != nil {
 		return err
 	}
-	// Endpoint changes wake the clusters' desired-state long-polls (spec 09 §6.5, §9.2).
+	// Endpoint changes wake the clusters' desired-state long-polls (spec 09
+	// §6.5, §9.2) and the LiteLLM model reconciler (spec 12 §3.2).
 	notifier := desired.NewNotifier()
-	st, err := store.Open(ctx, cfg.DataDir, store.WithChangeNotifier(notifier.Notify))
+	var meter *litellm.Addon // nil-safe Kick; set below when the add-on is on
+	st, err := store.Open(ctx, cfg.DataDir, store.WithChangeNotifier(func(clusterID string) {
+		notifier.Notify(clusterID)
+		meter.Kick()
+	}))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close() }()
+	if cfg.LiteLLMURL != "" {
+		meter = litellm.New(litellm.Options{
+			Client:      litellm.NewClient(cfg.LiteLLMURL, cfg.LiteLLMMasterKey.Reveal(), nil),
+			KeySecret:   []byte(cfg.LiteLLMKeySecret.Reveal()),
+			UpstreamURL: cfg.UpstreamURL,
+			UpstreamKey: cfg.UpstreamKey.Reveal(),
+			Log:         log.With(slog.String("component", "litellm")),
+			TokenName: func(ctx context.Context, id string) string {
+				t, err := st.GetAPIToken(ctx, id)
+				if err != nil {
+					return ""
+				}
+				return t.Name
+			},
+		})
+	}
 
 	// Doc 10 §4.2: make sure an enabled local admin exists before serving.
 	local := auth.NewLocal(st, auth.NewHasher(auth.DefaultParams()), log)
@@ -113,6 +135,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
 	}
+	var upstreamLn net.Listener
+	if meter != nil {
+		if upstreamLn, err = net.Listen("tcp", cfg.UpstreamAddr); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("listen on %s (HUB_UPSTREAM_ADDR): %w", cfg.UpstreamAddr, err)
+		}
+	}
 
 	log.Info("hub starting",
 		slog.String("version", version.String()),
@@ -124,7 +153,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		slog.String("data_dir", cfg.DataDir),
 		slog.Bool("agent_ca", cfg.AgentCAFile != ""),
 		slog.Bool("mock_runtime", cfg.EnableMockRuntime),
+		slog.Bool("litellm", meter != nil),
 	)
+	if meter != nil {
+		log.Info("LiteLLM metering add-on on: metered /ep calls go through LiteLLM",
+			slog.String("litellm_url", cfg.LiteLLMURL),
+			slog.String("upstream_listen", upstreamLn.Addr().String()),
+			slog.String("upstream_url", cfg.UpstreamURL))
+	}
 	if cfg.AllowInsecureHTTP {
 		log.Warn("HUB_ALLOW_INSECURE_HTTP is on: plain http:// URLs are allowed. Use this in tests only")
 	}
@@ -132,7 +168,25 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		listening(ln.Addr().String())
 	}
 
-	if err := server.New(cfg, log, st, authSvc, tunnel.NewRegistry(), catalog, notifier).Serve(ctx, ln); err != nil {
+	srv := server.New(cfg, log, st, authSvc, tunnel.NewRegistry(), catalog, notifier, meter)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	upstreamErr := make(chan error, 1)
+	if upstreamLn != nil {
+		go srv.RunLiteLLM(ctx)
+		go func() {
+			upstreamErr <- srv.ServeUpstream(ctx, upstreamLn)
+			cancel() // the hub stops when either listener fails
+		}()
+	} else {
+		upstreamErr <- nil
+	}
+	err = srv.Serve(ctx, ln)
+	cancel()
+	if uerr := <-upstreamErr; err == nil && uerr != nil {
+		err = fmt.Errorf("upstream listener: %w", uerr)
+	}
+	if err != nil {
 		return err
 	}
 	log.Info("hub stopped")

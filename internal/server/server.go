@@ -18,6 +18,7 @@ import (
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/desired"
+	"github.com/jxdn/gpucloud-hub/internal/litellm"
 	"github.com/jxdn/gpucloud-hub/internal/shell"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -52,6 +53,12 @@ type Server struct {
 
 	shells *shell.Manager // web terminal sessions (spec 09 §10); tests replace it
 
+	// The LiteLLM metering add-on (spec 12); all nil when it is off.
+	meter          *litellm.Addon
+	meterTransport http.RoundTripper // to LiteLLM; tests replace it
+	upstream       http.Handler      // the internal upstream listener (upstream.go)
+	background     sync.WaitGroup    // best-effort LiteLLM work started by requests
+
 	// apiVersion is the gpucloud-api version the hub was built with
 	// (version.APIVersion; "" when unknown), compared with each agent's for
 	// the version skew warning (doc 11 §5). Tests set it.
@@ -62,18 +69,24 @@ type Server struct {
 // later tasks add the proxy and shell routes. tunnels holds the agents'
 // sessions and notifier wakes their long-polls; the hub creates both once and
 // injects them. The store must send its change notifications to the same
-// notifier (store.WithChangeNotifier(notifier.Notify)).
+// notifier (store.WithChangeNotifier(notifier.Notify)). meter is the
+// LiteLLM add-on, nil when HUB_LITELLM_URL is unset; the store's change
+// notifier should Kick it too.
 func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Service,
-	tunnels *tunnel.Registry, catalog desired.Catalog, notifier *desired.Notifier) *Server {
+	tunnels *tunnel.Registry, catalog desired.Catalog, notifier *desired.Notifier, meter *litellm.Addon) *Server {
 	s := &Server{
 		cfg: cfg, log: log, store: st, auth: authSvc, tunnels: tunnels,
-		catalog: catalog, notifier: notifier,
+		catalog: catalog, notifier: notifier, meter: meter,
 		publicOrigin:    normaliseOrigin(cfg.PublicURL),
 		longPollTimeout: defaultLongPollTimeout,
 		stopping:        make(chan struct{}),
 		apiVersion:      version.APIVersion(),
 	}
 	s.shells = s.newShellManager()
+	if meter != nil {
+		s.meterTransport = newLiteLLMTransport()
+		s.upstream = s.newUpstreamHandler(log)
+	}
 
 	r := chi.NewRouter()
 	r.Use(requestID, accessLog(log), recoverer(log))
@@ -121,6 +134,10 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Get("/clusters/{id}", s.getCluster)
 				r.Get("/events", s.listEvents) // below admin: cluster and endpoint events only, no IPs (doc 10 §14)
 				r.Get("/system/ca", s.systemCAInfo)
+				r.Get("/system/status", s.systemStatus)
+				// Token usage: viewers and operators see only their own (spec 12 §4).
+				r.With(s.usageScope).Get("/usage", s.listUsage)
+				r.With(s.usageScope).Get("/usage/export.csv", s.exportUsage)
 
 				r.Get("/runtimes", s.listRuntimes)
 				r.Get("/inference", s.listInference)
@@ -226,6 +243,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	s.closeTunnels(tunnelCloseTimeout)
 	s.shells.Shutdown(shellCloseTimeout) // hijacked too: kill the shells, delete their tokens
 	err := srv.Shutdown(shutdownCtx)
+	s.background.Wait()
 	if errors.Is(err, context.DeadlineExceeded) {
 		s.log.Warn("requests still open after the grace period; closing them")
 		err = srv.Close()
