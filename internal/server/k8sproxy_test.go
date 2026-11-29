@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -67,7 +68,8 @@ func TestKubeIdentity(t *testing.T) {
 	require.Equal(t, "hub:admins", api.KubeGroupForRole(api.RoleAdmin))
 	require.Equal(t, "hub:operators", api.KubeGroupForRole(api.RoleOperator))
 	require.Equal(t, "hub:viewers", api.KubeGroupForRole(api.RoleViewer))
-	require.Equal(t, "hub:viewers", api.KubeGroupForRole("unknown"), "an unknown role gets the least access")
+	require.Empty(t, api.KubeGroupForRole(api.RoleUser), "users have no kubectl")
+	require.Empty(t, api.KubeGroupForRole("unknown"), "an unknown role gets no group")
 	require.Equal(t, "hub:local:alice", kubeUser(&auth.Principal{ProviderID: "local", Username: "alice"}))
 }
 
@@ -184,6 +186,35 @@ func TestK8sProxyRoleGroups(t *testing.T) {
 		require.Equal(t, "hub:local:user-"+string(role), got.Header.Get("X-Hub-Identity-User"), role)
 		require.Equal(t, group, got.Header.Get("X-Hub-Identity-Group"), role)
 	}
+}
+
+// P1-0: a user has no kubectl. /k8s/* is 403 no_kube_access, for reads and
+// writes, before the cluster is looked up: nothing reaches the agent and
+// nothing is recorded.
+func TestK8sProxyRefusesUsers(t *testing.T) {
+	h := newTestHub(t)
+	rec := &k8sRecorder{}
+	id := h.connectedCluster(t, "edge-1", rec)
+	u := h.addUser(t, "end-user", api.RoleUser)
+	tok := h.newToken(t, u.ID, "kubectl")
+	before, err := h.st.ListEvents(context.Background(), store.EventFilter{Limit: store.MaxEventLimit})
+	require.NoError(t, err)
+
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/k8s/" + id + "/api/v1/namespaces"},
+		{http.MethodPost, "/k8s/" + id + "/api/v1/namespaces/default/pods"},
+		{http.MethodGet, "/k8s/c-zzzzzzzzzz/api/v1/namespaces"}, // no such cluster: still 403, so IDs can't be probed
+	} {
+		resp := h.send(t, c.method, c.path, `{}`, "Authorization", "Bearer "+tok)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode, c.path)
+		e := readAPIError(t, resp)
+		require.Equal(t, api.CodeNoKubeAccess, e.Code)
+		require.Equal(t, "your role has no kubectl access", e.Error)
+	}
+	require.Zero(t, rec.count(), "nothing reached the agent")
+	after, err := h.st.ListEvents(context.Background(), store.EventFilter{Limit: store.MaxEventLimit})
+	require.NoError(t, err)
+	require.Len(t, after, len(before), "nothing was recorded")
 }
 
 // T08 accept: 404 for an unknown cluster, 503 cluster_not_connected for a

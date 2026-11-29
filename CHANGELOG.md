@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- P1-0, the `user` role (doc 10 §2, spec 13 §1.1; gpucloud-api v0.8.0). Authorization is now by
+  action (`auth.Can(role, action)`, `requireAction` on each route group) instead of a role
+  ladder, since a user sees less than a viewer. A user may use their own account, tokens and
+  usage, the system status and CA, and call endpoints (`/ep/*`). `GET /api/v1/inference` and
+  `/api/v1/inference/{id}` return users `api.InferenceEndpointSummary` (id, name, model, phase,
+  URL). Clusters, events, runtimes and endpoint changes are `403 forbidden` for users, and
+  `/k8s/*` is `403 no_kube_access` before the cluster is looked up. The install manifest is
+  unchanged (no binding for users).
+
 - Token metering with the LiteLLM add-on (spec 12, gpucloud-api v0.7.0). With `HUB_LITELLM_URL`
   set, metered `/ep` calls (chat, completions, embeddings) go through LiteLLM, which counts
   their tokens; the hub keeps LiteLLM's models, users and virtual keys in sync (`internal/litellm`)

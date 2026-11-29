@@ -13,7 +13,7 @@ import (
 )
 
 // User management (doc 10 §4.4, §11). Every route here is admin-only, by
-// requireRole on the route group.
+// requireAction(auth.ActionAdmin) on the route group.
 
 // listUsers handles GET /api/v1/users: every user, sorted by provider and username.
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,26 +272,61 @@ func TestPasswordChangeGate(t *testing.T) {
 	require.Equal(t, http.StatusTeapot, call(nil, http.MethodGet, "/api/v1/clusters"), "no principal: not the gate's business")
 }
 
-func TestRequireRole(t *testing.T) {
+func TestRequireAction(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	roles := []api.Role{api.RoleViewer, api.RoleOperator, api.RoleAdmin}
-	for i, need := range roles {
-		mw := requireRole(need)(next)
-		for j, have := range roles {
+	for _, a := range []auth.Action{auth.ActionSelf, auth.ActionView, auth.ActionDeploy, auth.ActionAdmin} {
+		mw := requireAction(a)(next)
+		for _, have := range append(slices.Clone(api.Roles), "root") {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r = r.WithContext(auth.WithPrincipal(r.Context(), &auth.Principal{Role: have}))
 			w := httptest.NewRecorder()
 			mw.ServeHTTP(w, r)
-			if j >= i {
-				require.Equal(t, http.StatusNoContent, w.Code, "%s may do %s things", have, need)
+			if auth.Can(have, a) {
+				require.Equal(t, http.StatusNoContent, w.Code, "%s may %s", have, a)
 			} else {
-				require.Equal(t, http.StatusForbidden, w.Code, "%s may not do %s things", have, need)
+				require.Equal(t, http.StatusForbidden, w.Code, "%s may not %s", have, a)
 				require.Contains(t, w.Body.String(), `"code":"forbidden"`)
 			}
 		}
 		w := httptest.NewRecorder()
 		mw.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 		require.Equal(t, http.StatusUnauthorized, w.Code, "no principal")
+	}
+}
+
+// byAction serves the full view to roles with the first action and the
+// limited one to roles with only the second.
+func TestByAction(t *testing.T) {
+	status := func(code int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
+	}
+	h := byAction(auth.ActionView, status(http.StatusOK), auth.ActionCallInference, status(http.StatusAccepted))
+	want := map[api.Role]int{
+		api.RoleAdmin: http.StatusOK, api.RoleOperator: http.StatusOK, api.RoleViewer: http.StatusOK,
+		api.RoleUser: http.StatusAccepted, "root": http.StatusForbidden,
+	}
+	for role, code := range want {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r = r.WithContext(auth.WithPrincipal(r.Context(), &auth.Principal{Role: role}))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		require.Equal(t, code, w.Code, role)
+	}
+}
+
+func TestRequireKubectl(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	for _, role := range append(slices.Clone(api.Roles), "", "root") {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r = r.WithContext(auth.WithPrincipal(r.Context(), &auth.Principal{Role: role}))
+		w := httptest.NewRecorder()
+		requireKubectl(next).ServeHTTP(w, r)
+		if api.KubeGroupForRole(role) != "" {
+			require.Equal(t, http.StatusNoContent, w.Code, role)
+		} else {
+			require.Equal(t, http.StatusForbidden, w.Code, role)
+			require.Contains(t, w.Body.String(), `"code":"no_kube_access"`)
+		}
 	}
 }
 

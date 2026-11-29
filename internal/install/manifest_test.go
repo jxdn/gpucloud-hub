@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jxdn/gpucloud-api/api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -103,6 +104,12 @@ func TestManifestStructure(t *testing.T) {
 	// The agent's own ServiceAccount is never bound to cluster-admin: only the hub:admins group is.
 	require.Equal(t, 1, strings.Count(string(got), "name: cluster-admin"))
 	require.NotContains(t, string(got), "\t", "YAML must not contain tabs")
+
+	// The user role has no kubectl (doc 10 §2): no group to impersonate, no binding.
+	require.Empty(t, api.KubeGroupForRole(api.RoleUser))
+	require.Equal(t, 1, strings.Count(string(got), `resourceNames: ["hub:admins", "hub:operators", "hub:viewers"]`),
+		"the agent may impersonate exactly the three groups")
+	require.NotContains(t, string(got), "hub:user")
 }
 
 func TestCAIsCanonicalised(t *testing.T) {

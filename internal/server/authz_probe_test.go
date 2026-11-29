@@ -457,7 +457,7 @@ func TestProbeCSRFEveryUnsafeRoute(t *testing.T) {
 	}
 	n := 0
 	for _, rt := range routeMatrix {
-		if safeMethod(rt.method) || rt.access == public || rt.access == agentToken || rt.access == agentAuth || rt.access == tokenOnly {
+		if safeMethod(rt.method) || rt.access == public || rt.access == agentToken || rt.access == agentAuth || rt.access == kubectl {
 			continue
 		}
 		n++
@@ -509,7 +509,7 @@ func TestProbeMustChangeGateEveryRoute(t *testing.T) {
 		} {
 			resp := h.send(t, rt.method, path, "{}", cred...)
 			key := rt.method + " " + rt.pattern
-			if rt.access == tokenOnly {
+			if rt.access == kubectl {
 				if how == "session" {
 					require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s %s: no cookies", how, key)
 					continue

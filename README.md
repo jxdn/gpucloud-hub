@@ -85,8 +85,10 @@ Request logs never include query strings: the agent install URL carries a token.
 
 JSON under `/api/v1`; errors are `{"error": "...", "code": "..."}`. Apart from the public routes
 below, every route needs a session cookie (`hub_session`, from login) or an API token
-(`Authorization: Bearer hub_pat_...`) and the role in the "Who" column (doc 10 §2; `viewer` means
-any signed-in user, `operator` includes admins). Cookie requests that change state also need an
+(`Authorization: Bearer hub_pat_...`) and the role in the "Who" column (doc 10 §2: `any` is
+every signed-in user, `viewer` means viewer, operator or admin, `operator` includes admins). The
+`user` role (spec 13 §1.1) is the end user: their own account, tokens and usage, calling
+endpoints, and the endpoint summary below, but no clusters, events, runtimes or kubectl. Cookie requests that change state also need an
 `Origin` matching `HUB_PUBLIC_URL`; so do browser calls to login and token creation (a request with
 neither `Origin` nor `Sec-Fetch-Site`, such as hubctl or curl, is allowed). Too low a role is
 `403 forbidden`. Anonymous callers get `401` for every other path and method under `/api/v1`,
@@ -100,11 +102,11 @@ Auth, tokens and users (doc 10 §11):
 | `GET` | `/api/v1/auth/providers` | public | Login providers |
 | `POST` | `/api/v1/auth/login` | public | `{"username","password"}` → `200 {"user"}` and the session cookie. `401 invalid_credentials`, `403 account_disabled`, `429 rate_limited` (5/min per user and IP, 30/min per IP; IPv6 per /64) |
 | `POST` | `/api/v1/auth/token` | public | `{"username","password","tokenName","expiresIn"}` → `201 {"token","secret"}` (default `720h`), no cookie. `403 password_change_required` until the password is changed; `409 conflict` at the token cap (below) |
-| `POST` | `/api/v1/auth/logout` | viewer, session | `204`, cookie cleared |
-| `GET` | `/api/v1/auth/me` | viewer | The signed-in user |
-| `POST` | `/api/v1/auth/password` | viewer, session, local user | `{"currentPassword","newPassword"}` → `204`; ends the user's other sessions. `401 invalid_credentials`, `400 validation` |
-| `GET` / `POST` | `/api/v1/tokens` | viewer | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once). `409 conflict` for a duplicate name or at the token cap |
-| `DELETE` | `/api/v1/tokens/{id}` | viewer: owner or admin | `204`; `404` for anyone else |
+| `POST` | `/api/v1/auth/logout` | any, session | `204`, cookie cleared |
+| `GET` | `/api/v1/auth/me` | any | The signed-in user |
+| `POST` | `/api/v1/auth/password` | any, session, local user | `{"currentPassword","newPassword"}` → `204`; ends the user's other sessions. `401 invalid_credentials`, `400 validation` |
+| `GET` / `POST` | `/api/v1/tokens` | any | Own tokens / create one (`{"name","expiresIn"}` → `201`, secret shown once). `409 conflict` for a duplicate name or at the token cap |
+| `DELETE` | `/api/v1/tokens/{id}` | any: owner or admin | `204`; `404` for anyone else |
 | `GET` | `/api/v1/admin/tokens` | admin | Every user's tokens, with `userId` |
 | `GET` / `POST` | `/api/v1/users` | admin | Users / create a local user (`201` with a temporary password, shown once) |
 | `PATCH` | `/api/v1/users/{id}` | admin | `{"role"}` and/or `{"disabled"}`; both end the user's sessions. `409 last_admin` if no enabled local admin would remain |
@@ -126,9 +128,9 @@ Clusters, events and CA:
 | `DELETE` | `/api/v1/clusters/{id}` | admin | `204`. Removes the cluster and its endpoints from the hub only; see below to remove the agent |
 | `GET` | `/api/v1/clusters/{id}/install.yaml?token=` | the cluster's agent token | Agent install manifest (`text/yaml`). `403` if the token is missing or wrong |
 | `GET` | `/api/v1/events?clusterId=&endpointId=&actor=&type=&limit=` | viewer | Events, newest first. `limit` 1-500, default 100. Below admin, only `cluster.*` and `endpoint.*` events are listed (`auth.*`, `shell.*`, `k8s.request` and any other type are admin-only) and `ip` is empty |
-| `GET` | `/api/v1/system/ca` | viewer | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
-| `GET` | `/api/v1/system/status` | viewer | `{"litellm": {"enabled", "healthy", "message"}}`: whether the LiteLLM metering add-on is on and answers its readiness check (the portal shows "Usage metering is not enabled" from it) |
-| `GET` | `/api/v1/usage?from=&to=&groupBy=&endpointId=&userId=&model=` | viewer; own usage only below admin | `{"from", "to", "groupBy", "rows", "totals"}`: token usage per UTC day, read from LiteLLM (see "Token usage" below). Viewers and operators get their own usage (`userId` is forced; another user's is `403`); `503 metering_unavailable` with the add-on off or LiteLLM down |
+| `GET` | `/api/v1/system/ca` | any | `{"pem": "...", "sha256": "..."}` for `HUB_AGENT_CA_FILE`; `404` when none is set |
+| `GET` | `/api/v1/system/status` | any | `{"litellm": {"enabled", "healthy", "message"}}`: whether the LiteLLM metering add-on is on and answers its readiness check (the portal shows "Usage metering is not enabled" from it) |
+| `GET` | `/api/v1/usage?from=&to=&groupBy=&endpointId=&userId=&model=` | any; own usage only below admin | `{"from", "to", "groupBy", "rows", "totals"}`: token usage per UTC day, read from LiteLLM (see "Token usage" below). Everyone but admins gets their own usage (`userId` is forced; another user's is `403`); `503 metering_unavailable` with the add-on off or LiteLLM down |
 | `GET` | `/api/v1/usage/export.csv?...` | the same | The same rows as CSV (group columns, then `requests,errors,promptTokens,completionTokens,totalTokens`; no totals row). Text starting with `= + - @`, tab or CR gets a leading `'` |
 | `GET` | `/ca.pem` | public | The same CA bundle as a download; `404` when none is set |
 
@@ -156,7 +158,7 @@ Kube proxy (spec 09 §7.3, doc 10 §9): `hubctl kubeconfig <cluster>` points kub
 
 | Method | Path | Who | Result |
 |---|---|---|---|
-| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/k8s/{clusterId}/*` | viewer, API token only | Proxied through the cluster's tunnel to the agent's `/k8s/*` with the query kept, streaming (`FlushInterval: -1`, so watches and `logs -f` arrive as they happen) and upgrades (`exec`, `attach`, `port-forward`) included |
+| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/k8s/{clusterId}/*` | viewer (not user), API token only | Proxied through the cluster's tunnel to the agent's `/k8s/*` with the query kept, streaming (`FlushInterval: -1`, so watches and `logs -f` arrive as they happen) and upgrades (`exec`, `attach`, `port-forward`) included |
 
 - Only `Authorization: Bearer hub_pat_...` is accepted. No token, a bad token or a session cookie
   is `401` as a Kubernetes `Status` (`reason: Unauthorized`), which kubectl prints. The
@@ -168,7 +170,9 @@ Kube proxy (spec 09 §7.3, doc 10 §9): `hubctl kubeconfig <cluster>` points kub
   header, then sets `X-Hub-Identity-User: hub:<providerId>:<username>` and
   `X-Hub-Identity-Group` from the role (`hub:admins`, `hub:operators`, `hub:viewers`). The agent
   impersonates that user and group, so the cluster's RBAC (`cluster-admin`, `edit`, `view` from
-  the install manifest) decides what the call may do. Every hub role may use the proxy.
+  the install manifest) decides what the call may do. Every hub role but `user` may use the
+  proxy: a user's token gets `403 no_kube_access` ("your role has no kubectl access") before the
+  cluster is looked up, and the install manifest binds no group for users.
 - `POST`, `PUT`, `PATCH`, `DELETE` and upgrades record a `k8s.request` event (actor, client IP,
   cluster, `METHOD /path`; never the token). If the event can't be written, the call is refused
   with `500`. Reads are left to the cluster's audit log.
@@ -221,14 +225,18 @@ token count, which the hub doesn't subtract. LiteLLM writes spend in batches, so
 up in `/api/v1/usage` about 10 seconds later. Usage of deleted endpoints, users and tokens
 stays (rows keep the IDs, without names).
 
-Endpoint `env` values are not secret: every signed-in user sees them in `GET /api/v1/inference`
-and `GET /api/v1/inference/{id}`, and every hub role can read them in the model server's
+`GET /api/v1/inference` and `GET /api/v1/inference/{id}` give viewers, operators and admins the
+full endpoint, and users only `{"id", "name", "model", "phase", "url"}` (no cluster, runtime or
+env; `clusterId` is no filter for them), enough to find and call it.
+
+Endpoint `env` values are not secret: every viewer, operator and admin sees them in
+`GET /api/v1/inference` and `GET /api/v1/inference/{id}`, and every role with kubectl can read them in the model server's
 Deployment through the kube proxy (`view` includes Deployments). Never put API keys, tokens or
 passwords in them.
 
 | Method | Path | Who | Result |
 |---|---|---|---|
-| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/ep/{endpointId}/*` | viewer, API token or session cookie | Proxied through the cluster's tunnel to the agent's `/svc/hub-workloads/inf-{name}/8000/*` with the query kept; responses pass through (hardened, see below) and stream (`FlushInterval: -1`, so SSE tokens arrive as they are generated) |
+| `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `/ep/{endpointId}/*` | any, API token or session cookie | Proxied through the cluster's tunnel to the agent's `/svc/hub-workloads/inf-{name}/8000/*` with the query kept; responses pass through (hardened, see below) and stream (`FlushInterval: -1`, so SSE tokens arrive as they are generated) |
 
 - `Authorization: Bearer hub_pat_...` (the OpenAI SDK's `api_key`) or the session cookie (the
   portal's "Try it"). Anything else is `401` in OpenAI format

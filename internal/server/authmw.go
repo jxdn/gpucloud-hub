@@ -149,23 +149,46 @@ func (s *Server) passwordChangeGate(next http.Handler) http.Handler {
 	})
 }
 
-// requireRole allows the route only for principals with at least role
-// (doc 10 §2). This, not the handlers, is where authorization happens.
-func requireRole(role api.Role) func(http.Handler) http.Handler {
+// requireAction allows the route only for principals whose role may do a
+// (doc 10 §2, auth.Can). This, not the handlers, is where authorization
+// happens.
+func requireAction(a auth.Action) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			p := auth.PrincipalFrom(r.Context())
-			if p == nil {
-				writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, "authentication required")
-				return
-			}
-			if !auth.AtLeast(p.Role, role) {
-				writeError(w, http.StatusForbidden, api.CodeForbidden, fmt.Sprintf("this needs the %s role", role))
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
+		return byAction(a, next, "", nil)
 	}
+}
+
+// byAction serves full to principals whose role may do a, and limited to
+// those who may only do b (a reduced view of the same resource); everyone
+// else gets 403. With limited nil, only full is served.
+func byAction(a auth.Action, full http.Handler, b auth.Action, limited http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := auth.PrincipalFrom(r.Context())
+		switch {
+		case p == nil:
+			writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, "authentication required")
+		case auth.Can(p.Role, a):
+			full.ServeHTTP(w, r)
+		case limited != nil && auth.Can(p.Role, b):
+			limited.ServeHTTP(w, r)
+		default:
+			writeError(w, http.StatusForbidden, api.CodeForbidden, fmt.Sprintf("your role (%s) may not %s", p.Role, a))
+		}
+	})
+}
+
+// requireKubectl allows /k8s/* only for roles with kubectl access (doc 10
+// §2): a user gets 403 no_kube_access before anything reaches the cluster.
+// Runs after k8sAuthenticate.
+func requireKubectl(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := auth.PrincipalFrom(r.Context())
+		if p == nil || !auth.Can(p.Role, auth.ActionKubectl) || api.KubeGroupForRole(p.Role) == "" {
+			writeError(w, http.StatusForbidden, api.CodeNoKubeAccess, "your role has no kubectl access")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requireSession allows the route only for session (browser) principals:
@@ -217,7 +240,7 @@ func (s *Server) tokenOwnerOrAdmin(next http.Handler) http.Handler {
 		id := chi.URLParam(r, "id")
 		tok, err := s.store.GetAPIToken(r.Context(), id)
 		switch {
-		case errors.Is(err, store.ErrNotFound), err == nil && tok.UserID != p.UserID && !auth.AtLeast(p.Role, api.RoleAdmin):
+		case errors.Is(err, store.ErrNotFound), err == nil && tok.UserID != p.UserID && !auth.Can(p.Role, auth.ActionAdmin):
 			writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("token %q not found", id))
 		case err != nil:
 			s.internalError(w, r, err)

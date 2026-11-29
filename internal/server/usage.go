@@ -46,7 +46,7 @@ const usageTimeout = 30 * time.Second
 
 var errTooManyUsageRows = errors.New("too many usage rows")
 
-// usageScope limits viewers and operators to their own usage (spec 12 §4):
+// usageScope limits everyone but admins to their own usage (spec 12 §4):
 // it forces userId to the caller and answers 403 when the query names
 // another user. Admins see everyone's.
 func (s *Server) usageScope(next http.Handler) http.Handler {
@@ -56,7 +56,7 @@ func (s *Server) usageScope(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, api.CodeUnauthenticated, "authentication required")
 			return
 		}
-		if auth.AtLeast(p.Role, api.RoleAdmin) {
+		if auth.Can(p.Role, auth.ActionAdmin) {
 			next.ServeHTTP(w, r)
 			return
 		}

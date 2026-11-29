@@ -39,6 +39,37 @@ func (s *Server) listInference(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// listInferenceSummary handles GET /api/v1/inference for users (doc 10 §2):
+// every endpoint as its api.InferenceEndpointSummary. Users know no cluster
+// IDs, so clusterId isn't a filter here.
+func (s *Server) listInferenceSummary(w http.ResponseWriter, r *http.Request) {
+	eps, err := s.store.ListEndpoints(r.Context(), "")
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := make([]api.InferenceEndpointSummary, len(eps))
+	for i, e := range eps {
+		out[i] = s.endpointView(e).Summary()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// getInferenceSummary handles GET /api/v1/inference/{id} for users: the
+// endpoint's api.InferenceEndpointSummary.
+func (s *Server) getInferenceSummary(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	e, err := s.store.GetEndpoint(r.Context(), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("inference endpoint %q not found", id))
+	case err != nil:
+		s.internalError(w, r, err)
+	default:
+		writeJSON(w, http.StatusOK, s.endpointView(e).Summary())
+	}
+}
+
 // getInference handles GET /api/v1/inference/{id}, deleting endpoints included.
 func (s *Server) getInference(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

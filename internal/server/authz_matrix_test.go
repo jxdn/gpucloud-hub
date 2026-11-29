@@ -24,15 +24,17 @@ const (
 	agentToken                // the cluster's install token in the query; user credentials don't count
 	agentAuth                 // the cluster's agent token as a bearer plus X-Hub-Cluster-ID; user credentials don't count
 	sessionOnly               // any role, but only with a browser session
-	tokenOnly                 // any role, but only with a bearer API token; others get 401 as a Kubernetes Status
+	kubectl                   // a bearer API token only (others get 401 as a Kubernetes Status), and a role with kubectl (user: 403 no_kube_access)
 	inference                 // any role, session or token; anonymous callers get 401 in OpenAI format
-	viewer                    // at least this role, session or token
-	operator
+	self                      // any role (auth.ActionSelf), session or token
+	summary                   // any role: in full with auth.ActionView, the summary to users
+	view                      // the roles of these auth actions, session or token
+	deploy
 	admin
 )
 
 func (a access) String() string {
-	return [...]string{"public", "agent token", "agent auth", "session only", "token only", "inference", "viewer", "operator", "admin"}[a]
+	return [...]string{"public", "agent token", "agent auth", "session only", "kubectl", "inference", "self", "summary", "view", "deploy", "admin"}[a]
 }
 
 // routeMatrix is the authorization table for every route the hub registers.
@@ -47,7 +49,7 @@ type route struct {
 func k8sRoutes() []route {
 	var out []route
 	for _, m := range k8sMethods {
-		out = append(out, route{m, "/k8s/{clusterId}/*", tokenOnly})
+		out = append(out, route{m, "/k8s/{clusterId}/*", kubectl})
 	}
 	return out
 }
@@ -71,25 +73,25 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodPost, "/api/v1/auth/token", public},
 	{http.MethodGet, "/api/v1/clusters/{id}/install.yaml", agentToken},
 
-	{http.MethodGet, "/api/v1/auth/me", viewer},
+	{http.MethodGet, "/api/v1/auth/me", self},
 	{http.MethodPost, "/api/v1/auth/logout", sessionOnly},
 	{http.MethodPost, "/api/v1/auth/password", sessionOnly},
-	{http.MethodGet, "/api/v1/tokens", viewer},
-	{http.MethodPost, "/api/v1/tokens", viewer},
-	{http.MethodDelete, "/api/v1/tokens/{id}", viewer}, // and then owner or admin: 404 for others
-	{http.MethodGet, "/api/v1/clusters", viewer},
-	{http.MethodGet, "/api/v1/clusters/{id}", viewer},
-	{http.MethodGet, "/api/v1/events", viewer},
-	{http.MethodGet, "/api/v1/system/ca", viewer},
-	{http.MethodGet, "/api/v1/system/status", viewer},
-	{http.MethodGet, "/api/v1/usage", viewer},            // own usage only below admin: 403 for another userId
-	{http.MethodGet, "/api/v1/usage/export.csv", viewer}, // the same
-	{http.MethodGet, "/api/v1/runtimes", viewer},
-	{http.MethodGet, "/api/v1/inference", viewer},
-	{http.MethodGet, "/api/v1/inference/{id}", viewer},
+	{http.MethodGet, "/api/v1/tokens", self},
+	{http.MethodPost, "/api/v1/tokens", self},
+	{http.MethodDelete, "/api/v1/tokens/{id}", self}, // and then owner or admin: 404 for others
+	{http.MethodGet, "/api/v1/clusters", view},
+	{http.MethodGet, "/api/v1/clusters/{id}", view},
+	{http.MethodGet, "/api/v1/events", view},
+	{http.MethodGet, "/api/v1/system/ca", self},
+	{http.MethodGet, "/api/v1/system/status", self},
+	{http.MethodGet, "/api/v1/usage", self},            // own usage only below admin: 403 for another userId
+	{http.MethodGet, "/api/v1/usage/export.csv", self}, // the same
+	{http.MethodGet, "/api/v1/runtimes", view},
+	{http.MethodGet, "/api/v1/inference", summary},
+	{http.MethodGet, "/api/v1/inference/{id}", summary},
 
-	{http.MethodPost, "/api/v1/inference", operator},
-	{http.MethodDelete, "/api/v1/inference/{id}", operator},
+	{http.MethodPost, "/api/v1/inference", deploy},
+	{http.MethodDelete, "/api/v1/inference/{id}", deploy},
 
 	{http.MethodPost, "/api/v1/clusters", admin},
 	{http.MethodDelete, "/api/v1/clusters/{id}", admin},
@@ -145,14 +147,13 @@ type caller struct {
 	creds  func(t *testing.T) []string
 }
 
-// TestAuthzMatrix calls every route as anonymous and as viewer, operator and
-// admin, each with a token and with a session, and checks 401, 403 or
+// TestAuthzMatrix calls every route as anonymous and as every role, each with a token and with a session, and checks 401, 403 or
 // allowed (anything else). IDs in paths don't exist and bodies are invalid,
 // so allowed calls change nothing: authorization runs before the handler.
 func TestAuthzMatrix(t *testing.T) {
 	h := newTestHub(t)
 	callers := []caller{{name: "anonymous", creds: func(*testing.T) []string { return nil }}}
-	for _, role := range []api.Role{api.RoleViewer, api.RoleOperator, api.RoleAdmin} {
+	for _, role := range api.Roles {
 		u := h.admin
 		if role != api.RoleAdmin {
 			u = h.addUser(t, string(role), role)
@@ -181,7 +182,7 @@ func TestAuthzMatrix(t *testing.T) {
 					require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s needs %s", name, rt.access)
 					switch {
 					case rt.method == http.MethodHead: // no body
-					case rt.access == tokenOnly:
+					case rt.access == kubectl:
 						st := readK8sStatus(t, resp)
 						require.Equal(t, "Status", st.Kind)
 						require.Equal(t, "Unauthorized", st.Reason)
@@ -193,7 +194,13 @@ func TestAuthzMatrix(t *testing.T) {
 					}
 				case "403":
 					require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s needs %s", name, rt.access)
-					require.Equal(t, api.CodeForbidden, readAPIError(t, resp).Code)
+					code := api.CodeForbidden
+					if rt.access == kubectl {
+						code = api.CodeNoKubeAccess
+					}
+					if rt.method != http.MethodHead {
+						require.Equal(t, code, readAPIError(t, resp).Code)
+					}
 				default:
 					require.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, resp.StatusCode, "%s is allowed (%s)", name, rt.access)
 					require.NotEqual(t, http.StatusMethodNotAllowed, resp.StatusCode, "the route exists")
@@ -215,21 +222,23 @@ func expectedOutcome(a access, c caller) string {
 		return "403" // without the install token, whoever calls
 	case a == agentAuth:
 		return "401" // without the agent token and cluster ID, whoever calls (spec 09 §7.1)
-	case a == tokenOnly && c.method != auth.MethodToken:
+	case a == kubectl && c.method != auth.MethodToken:
 		return "401" // anonymous or a session cookie (doc 10 §8)
-	case a == tokenOnly:
-		return "allowed" // any role; Kubernetes RBAC decides after impersonation
+	case a == kubectl && auth.Can(c.role, auth.ActionKubectl):
+		return "allowed" // Kubernetes RBAC decides after impersonation
+	case a == kubectl:
+		return "403" // no_kube_access (user)
 	case c.role == "":
 		return "401"
-	case a == inference:
+	case a == inference, a == self, a == summary:
 		return "allowed" // any role; the portal's "Try it" uses the session (doc 10 §8)
 	case a == sessionOnly && c.method != auth.MethodSession:
 		return "403"
 	case a == sessionOnly:
 		return "allowed"
 	}
-	need := map[access]api.Role{viewer: api.RoleViewer, operator: api.RoleOperator, admin: api.RoleAdmin}[a]
-	if auth.AtLeast(c.role, need) {
+	need := map[access]auth.Action{view: auth.ActionView, deploy: auth.ActionDeploy, admin: auth.ActionAdmin}[a]
+	if auth.Can(c.role, need) {
 		return "allowed"
 	}
 	return "403"

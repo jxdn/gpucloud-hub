@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/tunnel"
 	"github.com/jxdn/gpucloud-api/version"
 
@@ -113,14 +112,15 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		r.With(s.loginCSRF).Post(routeAuthToken, s.createTokenWithPassword)
 
 		// User API: session cookie or bearer token, then CSRF, then the forced
-		// password change gate (doc 10 §4.3, §6, §8), then the route's role
-		// (doc 10 §2). Every route below names its role; handlers never check.
+		// password change gate (doc 10 §4.3, §6, §8), then the route's action
+		// (doc 10 §2, auth.Can). Every route below names its action; handlers
+		// never check roles.
 		r.Group(func(r chi.Router) {
 			r.Use(s.authenticate, s.csrf, s.passwordChangeGate)
 
-			// viewer: every signed-in user.
+			// self: every signed-in user, user role included.
 			r.Group(func(r chi.Router) {
-				r.Use(requireRole(api.RoleViewer))
+				r.Use(requireAction(auth.ActionSelf))
 
 				r.Get(routeAuthMe, s.me)
 				r.With(requireSession).Post(routeAuthLogout, s.logout)
@@ -130,23 +130,33 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Post("/tokens", s.createOwnToken)
 				r.With(s.tokenOwnerOrAdmin).Delete("/tokens/{id}", s.revokeToken)
 
+				r.Get("/system/ca", s.systemCAInfo)
+				r.Get("/system/status", s.systemStatus)
+				// Token usage: everyone but admins sees only their own (spec 12 §4).
+				r.With(s.usageScope).Get("/usage", s.listUsage)
+				r.With(s.usageScope).Get("/usage/export.csv", s.exportUsage)
+			})
+
+			// Endpoints in full to those who may see the infrastructure; to
+			// users, who may only call them, the summary (doc 10 §2).
+			r.Method(http.MethodGet, "/inference",
+				byAction(auth.ActionView, http.HandlerFunc(s.listInference), auth.ActionCallInference, http.HandlerFunc(s.listInferenceSummary)))
+			r.Method(http.MethodGet, "/inference/{id}",
+				byAction(auth.ActionView, http.HandlerFunc(s.getInference), auth.ActionCallInference, http.HandlerFunc(s.getInferenceSummary)))
+
+			// view: clusters, endpoints, events, runtimes. Not users.
+			r.Group(func(r chi.Router) {
+				r.Use(requireAction(auth.ActionView))
+
 				r.Get("/clusters", s.listClusters)
 				r.Get("/clusters/{id}", s.getCluster)
 				r.Get("/events", s.listEvents) // below admin: cluster and endpoint events only, no IPs (doc 10 §14)
-				r.Get("/system/ca", s.systemCAInfo)
-				r.Get("/system/status", s.systemStatus)
-				// Token usage: viewers and operators see only their own (spec 12 §4).
-				r.With(s.usageScope).Get("/usage", s.listUsage)
-				r.With(s.usageScope).Get("/usage/export.csv", s.exportUsage)
-
 				r.Get("/runtimes", s.listRuntimes)
-				r.Get("/inference", s.listInference)
-				r.Get("/inference/{id}", s.getInference)
 			})
 
-			// operator: deploy and delete inference endpoints.
+			// deploy: operator and admin.
 			r.Group(func(r chi.Router) {
-				r.Use(requireRole(api.RoleOperator))
+				r.Use(requireAction(auth.ActionDeploy))
 
 				r.Post("/inference", s.createInference)
 				r.Delete("/inference/{id}", s.deleteInference)
@@ -154,7 +164,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 
 			// admin
 			r.Group(func(r chi.Router) {
-				r.Use(requireRole(api.RoleAdmin))
+				r.Use(requireAction(auth.ActionAdmin))
 
 				r.Post("/clusters", s.createCluster)
 				r.Delete("/clusters/{id}", s.deleteCluster)
@@ -183,11 +193,12 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		r.Post("/status", s.agentStatus)
 	})
 
-	// Kube proxy: a bearer API token only (no cookie, so no CSRF), any role,
-	// the forced password change gate; Kubernetes RBAC then limits the
-	// caller through impersonation (doc 10 §8, §9).
+	// Kube proxy: a bearer API token only (no cookie, so no CSRF), the
+	// forced password change gate, a role with kubectl (not user: 403
+	// no_kube_access); Kubernetes RBAC then limits the caller through
+	// impersonation (doc 10 §2, §8, §9).
 	r.Route(k8sPrefix+"/{clusterId}", func(r chi.Router) {
-		r.Use(s.k8sAuthenticate, s.passwordChangeGate, requireRole(api.RoleViewer))
+		r.Use(s.k8sAuthenticate, s.passwordChangeGate, requireKubectl)
 		for _, m := range k8sMethods {
 			r.Method(m, "/*", http.HandlerFunc(s.k8sProxy))
 		}
@@ -197,7 +208,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 	// "Try it", so CSRF applies to unsafe methods), any role, the forced
 	// password change gate (spec 09 §7.4, doc 10 §6, §8).
 	r.Route(epPrefix+"{endpointId}", func(r chi.Router) {
-		r.Use(s.epAuthenticate, s.csrf, s.passwordChangeGate, requireRole(api.RoleViewer))
+		r.Use(s.epAuthenticate, s.csrf, s.passwordChangeGate, requireAction(auth.ActionCallInference))
 		for _, m := range epMethods {
 			r.Method(m, "/*", http.HandlerFunc(s.inferenceProxy))
 		}
