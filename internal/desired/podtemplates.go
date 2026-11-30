@@ -10,9 +10,6 @@ import (
 // Each supports CUDA 12.8 (Blackwell).
 const (
 	// CUDABaseImage: CUDA 12.8.2 base on Ubuntu 24.04 (multi-arch index), built 2026-04-27.
-	// PodMockImage is the hidden mock pod template's image: busybox, so the
-	// e2e can exec into it (the mockllm image is distroless, with no shell).
-	PodMockImage  = "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 	CUDABaseImage = "nvidia/cuda:12.8.2-base-ubuntu24.04@sha256:b382332b575435b081b805b15b3aa1779a350a4e513f4d0449b4d7ad098e94ff"
 	// PyTorchImage: PyTorch 2.11.0, CUDA 12.8, cuDNN 9 runtime (linux/amd64), built 2026-03-23.
 	PyTorchImage = "pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be"
@@ -21,6 +18,11 @@ const (
 	// ["tini","-g","--","start.sh"], CMD ["start-notebook.py"], user 1000
 	// (jovyan), group 100.
 	JupyterPyTorchImage = "quay.io/jupyter/pytorch-notebook:cuda12-2026-11-15@sha256:a927b8d2f8e243ea88453f118712b2d825280f065a7ed23b444c6faae249f905"
+	// PodMockImage: the hidden mock template's image, busybox 1.37.0
+	// (multi-arch index incl. amd64 and arm64), built 2026-09-08. It has a
+	// shell, so the e2e can exec into it; the mockllm image is distroless.
+	// No GPU software.
+	PodMockImage = "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 )
 
 // Template IDs (spec 13 §5.4).

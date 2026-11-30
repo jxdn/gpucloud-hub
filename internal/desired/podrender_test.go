@@ -287,6 +287,11 @@ func TestPodTemplates(t *testing.T) {
 	mock, ok := c.PodTemplate(TemplateMock)
 	require.True(t, ok, "hidden templates still look up")
 	require.Equal(t, PodMockImage, mock.Image, "pods use busybox, not the endpoint mock image")
+	require.NotEqual(t, fakeMockImage, mock.Image)
+	require.Equal(t, []string{"sleep", "infinity"}, mock.Command, "busybox has no long-running default command")
+	require.Empty(t, mock.Ports, "nothing listens: no httpd needed")
+	require.True(t, api.ValidImageRef(PodMockImage))
+	require.Contains(t, PodMockImage, "@sha256:", "pinned by digest")
 	for _, tpl := range c.PodTemplates(false, true) {
 		if tpl.Custom {
 			require.Empty(t, tpl.Image)
