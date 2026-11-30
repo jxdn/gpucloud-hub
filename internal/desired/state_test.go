@@ -32,7 +32,7 @@ func TestStateExcludesDeletingAndSorts(t *testing.T) {
 		liveEndpoint(t, c, "ep-aaaaaaaaaa", "alpha", api.RuntimeLlamaCPP),
 	}
 
-	st, err := c.State(42, eps)
+	st, err := c.State(42, eps, Pods{})
 	require.NoError(t, err)
 	require.Equal(t, int64(42), st.Revision)
 	require.Equal(t, "hub-workloads", st.Namespace)
@@ -55,20 +55,20 @@ func TestStateEmpty(t *testing.T) {
 	gone := liveEndpoint(t, c, fakeEPID, "demo", api.RuntimeMock)
 	gone.Deleting = true
 	for _, eps := range [][]Endpoint{nil, {gone}} {
-		st, err := c.State(7, eps)
+		st, err := c.State(7, eps, Pods{})
 		require.NoError(t, err)
 		b, err := json.Marshal(st)
 		require.NoError(t, err)
-		require.JSONEq(t, `{"revision":7,"namespace":"hub-workloads","objects":[]}`, string(b))
+		require.JSONEq(t, `{"revision":7,"namespace":"hub-workloads","objects":[],"namespaces":["hub-workloads"]}`, string(b))
 	}
 }
 
 func TestStateCarriesRevisionUnchangedForSameEndpoints(t *testing.T) {
 	c := testCatalog(t)
 	eps := []Endpoint{liveEndpoint(t, c, fakeEPID, "demo", api.RuntimeVLLM)}
-	a, err := c.State(1, eps)
+	a, err := c.State(1, eps, Pods{})
 	require.NoError(t, err)
-	b, err := c.State(2, eps)
+	b, err := c.State(2, eps, Pods{})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), a.Revision)
 	require.Equal(t, int64(2), b.Revision)
@@ -80,19 +80,19 @@ func TestStateErrors(t *testing.T) {
 
 	other := liveEndpoint(t, c, "ep-bbbbbbbbbb", "two", api.RuntimeMock)
 	other.ClusterID = "c-bbbbbbbbbb"
-	_, err := c.State(1, []Endpoint{liveEndpoint(t, c, fakeEPID, "one", api.RuntimeMock), other})
+	_, err := c.State(1, []Endpoint{liveEndpoint(t, c, fakeEPID, "one", api.RuntimeMock), other}, Pods{})
 	require.ErrorContains(t, err, "clusters")
 
 	_, err = c.State(1, []Endpoint{
 		liveEndpoint(t, c, "ep-aaaaaaaaaa", "same", api.RuntimeMock),
 		liveEndpoint(t, c, "ep-bbbbbbbbbb", "same", api.RuntimeMock),
-	})
+	}, Pods{})
 	require.ErrorContains(t, err, "inf-same")
 
 	// A deleting endpoint may share its name with a live one: only the live one renders.
 	old := liveEndpoint(t, c, "ep-aaaaaaaaaa", "same", api.RuntimeMock)
 	old.Deleting = true
-	st, err := c.State(1, []Endpoint{old, liveEndpoint(t, c, "ep-bbbbbbbbbb", "same", api.RuntimeMock)})
+	st, err := c.State(1, []Endpoint{old, liveEndpoint(t, c, "ep-bbbbbbbbbb", "same", api.RuntimeMock)}, Pods{})
 	require.NoError(t, err)
 	require.Len(t, st.Objects, 2)
 	require.Equal(t, "ep-bbbbbbbbbb", dig(t, decode(t, st.Objects[0]), "metadata", "labels", "hub.local/endpoint-id"))
@@ -100,11 +100,11 @@ func TestStateErrors(t *testing.T) {
 	// One broken endpoint fails the whole state instead of being pruned.
 	bad := liveEndpoint(t, c, "ep-bbbbbbbbbb", "bad", api.RuntimeMock)
 	bad.Runtime = "tgi"
-	_, err = c.State(1, []Endpoint{liveEndpoint(t, c, fakeEPID, "good", api.RuntimeMock), bad})
+	_, err = c.State(1, []Endpoint{liveEndpoint(t, c, fakeEPID, "good", api.RuntimeMock), bad}, Pods{})
 	require.ErrorContains(t, err, "unknown runtime")
 
 	// A broken endpoint that is being deleted doesn't matter.
 	bad.Deleting = true
-	_, err = c.State(1, []Endpoint{liveEndpoint(t, c, fakeEPID, "good", api.RuntimeMock), bad})
+	_, err = c.State(1, []Endpoint{liveEndpoint(t, c, fakeEPID, "good", api.RuntimeMock), bad}, Pods{})
 	require.NoError(t, err)
 }

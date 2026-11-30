@@ -89,19 +89,32 @@ func (s *Server) stopLongPolls() {
 }
 
 // desiredState returns the cluster's desired state, or nil if its revision is
-// still have. The revision and the endpoints are read in one transaction so
-// they match; the transaction ends before the caller waits.
+// still have. The revision, endpoints, pods, pod settings and pod ops are
+// read in one transaction so they match; the transaction ends before the
+// caller waits.
 func (s *Server) desiredState(ctx context.Context, clusterID string, have int64) (*api.DesiredState, error) {
 	var (
-		rev int64
-		eps []store.Endpoint
+		rev      int64
+		eps      []store.Endpoint
+		pods     []store.Pod
+		settings api.ClusterPodSettings
+		ops      []store.PodOp
 	)
 	err := s.store.InTx(ctx, func(tx *store.Tx) error {
 		var err error
 		if rev, err = tx.DesiredRevision(ctx, clusterID); err != nil || rev == have {
 			return err
 		}
-		eps, err = tx.ListEndpoints(ctx, clusterID)
+		if eps, err = tx.ListEndpoints(ctx, clusterID); err != nil {
+			return err
+		}
+		if pods, err = tx.ListPods(ctx, store.PodFilter{ClusterID: clusterID}); err != nil {
+			return err
+		}
+		if settings, err = tx.GetPodSettings(ctx, clusterID); err != nil {
+			return err
+		}
+		ops, err = tx.ListPodOps(ctx, clusterID)
 		return err
 	})
 	if err != nil || rev == have {
@@ -111,11 +124,30 @@ func (s *Server) desiredState(ctx context.Context, clusterID string, have int64)
 	for i, e := range eps {
 		in[i] = desired.Endpoint(e)
 	}
-	state, err := s.catalog.State(rev, in) // skips deleting endpoints
+	state, err := s.catalog.State(rev, in, desiredPods(pods, settings, ops)) // skips deleting endpoints and pods
 	if err != nil {
 		return nil, fmt.Errorf("desired state of cluster %s: %w", clusterID, err)
 	}
 	return &state, nil
+}
+
+// desiredPods converts a cluster's stored pods, settings and ops for desired.State.
+func desiredPods(pods []store.Pod, settings api.ClusterPodSettings, ops []store.PodOp) desired.Pods {
+	out := desired.Pods{Pods: make([]desired.Pod, len(pods)), Settings: settings}
+	for i, p := range pods {
+		out.Pods[i] = desired.Pod(p)
+	}
+	for _, op := range ops {
+		switch op.Kind {
+		case store.PodOpPVC:
+			out.DeletePVCs = append(out.DeletePVCs, api.ObjectRef{Namespace: op.Namespace, Name: op.Name})
+		case store.PodOpNamespace:
+			out.DeleteNamespaces = append(out.DeleteNamespaces, op.Namespace)
+		case store.PodOpRestart:
+			out.RestartPods = append(out.RestartPods, api.RestartRef{Namespace: op.Namespace, PodID: op.Name, UID: op.UID})
+		}
+	}
+	return out
 }
 
 // parseRevision parses the revision query parameter; empty means 0.

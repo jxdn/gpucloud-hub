@@ -40,6 +40,11 @@ type Config struct {
 	ShellMaxSessions int           // HUB_SHELL_MAX_SESSIONS
 	ShellIdleTimeout time.Duration // HUB_SHELL_IDLE_TIMEOUT
 
+	// GPU pods (spec 13).
+	PodsAllowCustomImages bool          // HUB_PODS_ALLOW_CUSTOM_IMAGES: operators and admins may use their own images (D3)
+	PodExecMaxSessions    int           // HUB_POD_EXEC_MAX_SESSIONS
+	PodExecIdleTimeout    time.Duration // HUB_POD_EXEC_IDLE_TIMEOUT
+
 	// LiteLLM metering add-on (spec 12 §3.1). Off when LiteLLMURL is empty;
 	// then the other fields are ignored and left zero.
 	LiteLLMURL       string // HUB_LITELLM_URL: LiteLLM's internal URL, e.g. http://litellm:4000
@@ -108,6 +113,9 @@ const (
 	DefaultShellMaxSessions = 10
 	DefaultShellIdleTimeout = 30 * time.Minute
 
+	DefaultPodExecMaxSessions = 50
+	DefaultPodExecIdleTimeout = DefaultShellIdleTimeout // as the web shell (spec 13 §5.5)
+
 	DefaultUpstreamAddr = ":8081"
 	DefaultUpstreamURL  = "http://hub:8081" // the hub's compose service name
 	MinAddonSecretLen   = 32                // bytes of HUB_LITELLM_KEY_SECRET and HUB_UPSTREAM_KEY
@@ -133,24 +141,27 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 	l := loader{getenv: getenv}
 
 	c := Config{
-		ListenAddr:         l.str("HUB_LISTEN_ADDR", DefaultListenAddr),
-		AllowInsecureHTTP:  l.boolean("HUB_ALLOW_INSECURE_HTTP"),
-		DataDir:            l.str("HUB_DATA_DIR", DefaultDataDir),
-		AgentImage:         l.str("HUB_AGENT_IMAGE", DefaultAgentImage),
-		MockImage:          l.str("HUB_MOCK_IMAGE", DefaultMockImage),
-		EnableMockRuntime:  l.boolean("HUB_ENABLE_MOCK_RUNTIME"),
-		ShellBinDir:        l.str("HUB_SHELL_BIN_DIR", DefaultShellBinDir),
-		ShellMaxSessions:   l.positiveInt("HUB_SHELL_MAX_SESSIONS", DefaultShellMaxSessions),
-		ShellIdleTimeout:   l.positiveDuration("HUB_SHELL_IDLE_TIMEOUT", DefaultShellIdleTimeout),
-		SessionIdleTimeout: l.positiveDuration("HUB_SESSION_IDLE_TIMEOUT", DefaultSessionIdleTimeout),
-		SessionMaxAge:      l.positiveDuration("HUB_SESSION_MAX_AGE", DefaultSessionMaxAge),
-		TokenDefaultTTL:    l.positiveDuration("HUB_TOKEN_DEFAULT_TTL", DefaultTokenDefaultTTL),
-		TokenMaxTTL:        l.positiveDuration("HUB_TOKEN_MAX_TTL", DefaultTokenMaxTTL),
-		TokenAllowNoExpiry: l.boolean("HUB_TOKEN_ALLOW_NO_EXPIRY"),
-		LocalLoginEnabled:  l.booleanDefault("HUB_LOCAL_LOGIN_ENABLED", true),
-		TrustedProxies:     l.prefixes("HUB_TRUSTED_PROXIES"),
-		LogLevel:           l.logLevel("LOG_LEVEL"),
-		LogFormat:          l.logFormat("LOG_FORMAT", isTerminal),
+		ListenAddr:            l.str("HUB_LISTEN_ADDR", DefaultListenAddr),
+		AllowInsecureHTTP:     l.boolean("HUB_ALLOW_INSECURE_HTTP"),
+		DataDir:               l.str("HUB_DATA_DIR", DefaultDataDir),
+		AgentImage:            l.str("HUB_AGENT_IMAGE", DefaultAgentImage),
+		MockImage:             l.str("HUB_MOCK_IMAGE", DefaultMockImage),
+		EnableMockRuntime:     l.boolean("HUB_ENABLE_MOCK_RUNTIME"),
+		ShellBinDir:           l.str("HUB_SHELL_BIN_DIR", DefaultShellBinDir),
+		ShellMaxSessions:      l.positiveInt("HUB_SHELL_MAX_SESSIONS", DefaultShellMaxSessions),
+		ShellIdleTimeout:      l.positiveDuration("HUB_SHELL_IDLE_TIMEOUT", DefaultShellIdleTimeout),
+		PodsAllowCustomImages: l.boolean("HUB_PODS_ALLOW_CUSTOM_IMAGES"),
+		PodExecMaxSessions:    l.positiveInt("HUB_POD_EXEC_MAX_SESSIONS", DefaultPodExecMaxSessions),
+		PodExecIdleTimeout:    l.positiveDuration("HUB_POD_EXEC_IDLE_TIMEOUT", DefaultPodExecIdleTimeout),
+		SessionIdleTimeout:    l.positiveDuration("HUB_SESSION_IDLE_TIMEOUT", DefaultSessionIdleTimeout),
+		SessionMaxAge:         l.positiveDuration("HUB_SESSION_MAX_AGE", DefaultSessionMaxAge),
+		TokenDefaultTTL:       l.positiveDuration("HUB_TOKEN_DEFAULT_TTL", DefaultTokenDefaultTTL),
+		TokenMaxTTL:           l.positiveDuration("HUB_TOKEN_MAX_TTL", DefaultTokenMaxTTL),
+		TokenAllowNoExpiry:    l.boolean("HUB_TOKEN_ALLOW_NO_EXPIRY"),
+		LocalLoginEnabled:     l.booleanDefault("HUB_LOCAL_LOGIN_ENABLED", true),
+		TrustedProxies:        l.prefixes("HUB_TRUSTED_PROXIES"),
+		LogLevel:              l.logLevel("LOG_LEVEL"),
+		LogFormat:             l.logFormat("LOG_FORMAT", isTerminal),
 	}
 
 	l.listenPort(c.ListenAddr)

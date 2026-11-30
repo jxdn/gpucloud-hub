@@ -6,6 +6,8 @@ import (
 
 	"github.com/jxdn/gpucloud-api/api"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jxdn/gpucloud-hub/internal/store"
 )
 
 // The doc 10 §2 table, row by row.
@@ -17,6 +19,7 @@ func TestCan(t *testing.T) {
 		ActionView:          {admin, op, viewer},
 		ActionKubectl:       {admin, op, viewer},
 		ActionDeploy:        {admin, op},
+		ActionPods:          {admin, op, user},
 		ActionAdmin:         {admin},
 	}
 	for a, allowed := range want {
@@ -38,4 +41,19 @@ func TestSeesAllEvents(t *testing.T) {
 	for _, r := range []api.Role{api.RoleOperator, api.RoleUser, api.RoleViewer, "", "root"} {
 		require.False(t, SeesAllEvents(r), r)
 	}
+}
+
+func TestPodRoles(t *testing.T) {
+	for _, r := range []api.Role{api.RoleAdmin, api.RoleOperator} {
+		require.True(t, MayUseCustomImages(r), r)
+	}
+	for _, r := range []api.Role{api.RoleUser, api.RoleViewer, "", "root"} {
+		require.False(t, MayUseCustomImages(r), r)
+	}
+	// The store orphans the pods of a user whose role can't own them (spec 13
+	// D8); it can't import this package, so check both say the same.
+	for _, r := range append(slices.Clone(api.Roles), "", "root") {
+		require.Equal(t, !OwnsPods(r), store.OrphansPods(r), "role %q", r)
+	}
+	require.True(t, store.OrphansPods(api.RoleViewer))
 }

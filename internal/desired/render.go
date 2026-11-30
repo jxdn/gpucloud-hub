@@ -231,8 +231,13 @@ func specHash(replicas int32, tmpl podTemplateSpec, ports []servicePort) (string
 	if err != nil {
 		return "", fmt.Errorf("encode spec for hash: %w", err)
 	}
+	return hashHex(b), nil
+}
+
+// hashHex is the lowercase hex SHA-256 of b.
+func hashHex(b []byte) string {
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
 }
 
 // SpecHash returns the value of the endpoint's hub.local/spec-hash annotation:

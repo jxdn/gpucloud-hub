@@ -118,15 +118,49 @@ func (o ops) CountEnabledLocalAdmins(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// SetUserRole changes a user's role.
+// SetUserRole changes a user's role. In the same transaction, a role that
+// can't own GPU pods (OrphansPods) stops and orphans the user's pods, and a
+// role that can un-orphans them unless the user is disabled (spec 13 D8).
 func (o ops) SetUserRole(ctx context.Context, id string, role api.Role) error {
-	return o.updateUser(ctx, id, `role = ?`, role)
+	return o.atomic(ctx, func(tx *Tx) error {
+		u, err := tx.GetUser(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.updateUser(ctx, id, `role = ?`, role); err != nil {
+			return err
+		}
+		switch {
+		case OrphansPods(role):
+			return tx.orphanUserPods(ctx, id, "its owner's role changed to "+string(role))
+		case !u.Disabled:
+			return tx.unorphanUserPods(ctx, id)
+		}
+		return nil
+	})
 }
 
 // SetUserDisabled disables or enables a user. Deleting their sessions is the
-// caller's job (DeleteUserSessions), in the same transaction.
+// caller's job (DeleteUserSessions), in the same transaction. Disabling
+// stops and orphans the user's GPU pods; enabling un-orphans them (they
+// stay stopped) unless the role can't own pods (spec 13 D8).
 func (o ops) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
-	return o.updateUser(ctx, id, `disabled = ?`, disabled)
+	return o.atomic(ctx, func(tx *Tx) error {
+		u, err := tx.GetUser(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.updateUser(ctx, id, `disabled = ?`, disabled); err != nil {
+			return err
+		}
+		switch {
+		case disabled:
+			return tx.orphanUserPods(ctx, id, "its owner was disabled")
+		case !OrphansPods(u.Role):
+			return tx.unorphanUserPods(ctx, id)
+		}
+		return nil
+	})
 }
 
 // DisableUser disables a user and deletes all their sessions in one
@@ -157,13 +191,20 @@ func (o ops) RecordUserLogin(ctx context.Context, id string) error {
 }
 
 // DeleteUser deletes the user; their sessions and API tokens go with it
-// (ON DELETE CASCADE). Events are kept. Returns ErrNotFound if there is no such user.
+// (ON DELETE CASCADE). Events are kept, and so are their GPU pods, stopped
+// and orphaned in the same transaction for admins to destroy (spec 13 D8).
+// Returns ErrNotFound if there is no such user.
 func (o ops) DeleteUser(ctx context.Context, id string) error {
-	res, err := o.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("store: delete user %s: %w", id, err)
-	}
-	return expectOne(res, "user", id)
+	return o.atomic(ctx, func(tx *Tx) error {
+		res, err := tx.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("store: delete user %s: %w", id, err)
+		}
+		if err := expectOne(res, "user", id); err != nil {
+			return err
+		}
+		return tx.orphanUserPods(ctx, id, "its owner was deleted")
+	})
 }
 
 // updateUser sets the given columns and updated_at on one user.

@@ -41,8 +41,11 @@ func TestDefaults(t *testing.T) {
 		ShellBinDir:      "/opt/hub-shell/bin",
 		ShellMaxSessions: 10,
 		ShellIdleTimeout: 30 * time.Minute,
-		LogLevel:         slog.LevelInfo,
-		LogFormat:        LogFormatJSON,
+
+		PodExecMaxSessions: 50,
+		PodExecIdleTimeout: 30 * time.Minute,
+		LogLevel:           slog.LevelInfo,
+		LogFormat:          LogFormatJSON,
 
 		SessionIdleTimeout: 8 * time.Hour,
 		SessionMaxAge:      24 * time.Hour,
@@ -96,20 +99,23 @@ func TestTrustedProxiesUnmapped(t *testing.T) {
 func TestAllSet(t *testing.T) {
 	ca := writeCA(t)
 	c, err := Load(env(map[string]string{
-		"HUB_LISTEN_ADDR":         "0.0.0.0:9090",
-		"HUB_PUBLIC_URL":          "https://10-0-0-5.sslip.io/",
-		"HUB_AGENT_URL":           "https://10.0.0.5:443",
-		"HUB_INTERNAL_URL":        "https://gateway:8443/",
-		"HUB_AGENT_CA_FILE":       ca,
-		"HUB_DATA_DIR":            "/var/lib/hub",
-		"HUB_AGENT_IMAGE":         "ghcr.io/jxdn/gpucloud-agent:v0.1.0",
-		"HUB_MOCK_IMAGE":          "ghcr.io/jxdn/gpucloud-mockllm:v0.1.0",
-		"HUB_ENABLE_MOCK_RUNTIME": "true",
-		"HUB_SHELL_BIN_DIR":       "/opt/bin",
-		"HUB_SHELL_MAX_SESSIONS":  "3",
-		"HUB_SHELL_IDLE_TIMEOUT":  "5m",
-		"LOG_LEVEL":               "DEBUG",
-		"LOG_FORMAT":              "text",
+		"HUB_LISTEN_ADDR":              "0.0.0.0:9090",
+		"HUB_PUBLIC_URL":               "https://10-0-0-5.sslip.io/",
+		"HUB_AGENT_URL":                "https://10.0.0.5:443",
+		"HUB_INTERNAL_URL":             "https://gateway:8443/",
+		"HUB_AGENT_CA_FILE":            ca,
+		"HUB_DATA_DIR":                 "/var/lib/hub",
+		"HUB_AGENT_IMAGE":              "ghcr.io/jxdn/gpucloud-agent:v0.1.0",
+		"HUB_MOCK_IMAGE":               "ghcr.io/jxdn/gpucloud-mockllm:v0.1.0",
+		"HUB_ENABLE_MOCK_RUNTIME":      "true",
+		"HUB_SHELL_BIN_DIR":            "/opt/bin",
+		"HUB_SHELL_MAX_SESSIONS":       "3",
+		"HUB_SHELL_IDLE_TIMEOUT":       "5m",
+		"HUB_PODS_ALLOW_CUSTOM_IMAGES": "true",
+		"HUB_POD_EXEC_MAX_SESSIONS":    "7",
+		"HUB_POD_EXEC_IDLE_TIMEOUT":    "10m",
+		"LOG_LEVEL":                    "DEBUG",
+		"LOG_FORMAT":                   "text",
 	}), false)
 	require.NoError(t, err)
 	require.Equal(t, "0.0.0.0:9090", c.ListenAddr)
@@ -121,6 +127,9 @@ func TestAllSet(t *testing.T) {
 	require.True(t, c.EnableMockRuntime)
 	require.Equal(t, 3, c.ShellMaxSessions)
 	require.Equal(t, 5*time.Minute, c.ShellIdleTimeout)
+	require.True(t, c.PodsAllowCustomImages)
+	require.Equal(t, 7, c.PodExecMaxSessions)
+	require.Equal(t, 10*time.Minute, c.PodExecIdleTimeout)
 	require.Equal(t, slog.LevelDebug, c.LogLevel)
 	require.Equal(t, LogFormatText, c.LogFormat)
 }
@@ -296,6 +305,8 @@ func TestInvalidValues(t *testing.T) {
 		"bool":                    {map[string]string{"HUB_ENABLE_MOCK_RUNTIME": "yes please"}, []string{"HUB_ENABLE_MOCK_RUNTIME"}},
 		"int zero":                {map[string]string{"HUB_SHELL_MAX_SESSIONS": "0"}, []string{"HUB_SHELL_MAX_SESSIONS"}},
 		"int text":                {map[string]string{"HUB_SHELL_MAX_SESSIONS": "ten"}, []string{"HUB_SHELL_MAX_SESSIONS"}},
+		"pod exec sessions zero":  {map[string]string{"HUB_POD_EXEC_MAX_SESSIONS": "0"}, []string{"HUB_POD_EXEC_MAX_SESSIONS"}},
+		"pod exec idle bad":       {map[string]string{"HUB_POD_EXEC_IDLE_TIMEOUT": "soon"}, []string{"HUB_POD_EXEC_IDLE_TIMEOUT"}},
 		"duration":                {map[string]string{"HUB_SHELL_IDLE_TIMEOUT": "30"}, []string{"HUB_SHELL_IDLE_TIMEOUT"}},
 		"duration negative":       {map[string]string{"HUB_SHELL_IDLE_TIMEOUT": "-1m"}, []string{"HUB_SHELL_IDLE_TIMEOUT"}},
 		"log level":               {map[string]string{"LOG_LEVEL": "verbose"}, []string{"LOG_LEVEL"}},

@@ -163,8 +163,14 @@ func rewriteK8s(pr *httputil.ProxyRequest, clusterID, user, group string) {
 		pr.Out.URL.RawPath = k8sPrefix + k8sPath(pr.In.URL.RawPath, clusterID)
 	}
 	pr.Out.Host = ""
+	setHubIdentity(pr.Out.Header, user, group)
+}
 
-	h := pr.Out.Header
+// setHubIdentity removes the caller's credentials from h (Authorization,
+// Cookie, every Impersonate-* and every X-Hub-Identity-* header), then sets
+// the hub's identity headers: a client can never choose whom the agent
+// impersonates.
+func setHubIdentity(h http.Header, user, group string) {
 	for k := range h {
 		ck := http.CanonicalHeaderKey(k)
 		if ck == "Authorization" || ck == "Cookie" || strings.HasPrefix(ck, "Impersonate-") || strings.HasPrefix(ck, api.HeaderIdentityPrefix) {

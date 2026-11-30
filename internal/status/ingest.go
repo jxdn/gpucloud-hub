@@ -1,6 +1,6 @@
 // Package status applies agent status reports to the store (spec 09 §9.4):
-// cluster facts, endpoint phases, the events they cause, and the end of
-// endpoint deletions.
+// cluster facts, endpoint phases, the events they cause, the end of
+// endpoint deletions, and the GPU pod parts (spec 13 §4.4, §5.6).
 package status
 
 import (
@@ -19,6 +19,7 @@ const (
 	MaxApplyErrorBytes  = 4096 // longer apply errors are cut, not refused: the facts still count
 	MaxEventApplyError  = 1024 // the part of an apply error quoted in a cluster.apply_error event
 	MaxEventEndpointMsg = 300  // the part of an endpoint message quoted in an endpoint.phase_changed event
+	MaxEventPodMsg      = 300  // the part of a pod message quoted in pod.phase_changed and pod.failed events
 )
 
 // Report is one validated agent status report and where it came from.
@@ -30,9 +31,12 @@ type Report struct {
 
 // Result says what an Ingest changed, for logs and tests.
 type Result struct {
-	PhaseChanges int      // endpoint.phase_changed events written
-	Deleted      []string // endpoint IDs whose deletion completed
-	ApplyError   bool     // a cluster.apply_error event was written
+	PhaseChanges    int      // endpoint.phase_changed events written
+	Deleted         []string // endpoint IDs whose deletion completed
+	ApplyError      bool     // a cluster.apply_error event was written
+	PodPhaseChanges int      // pod.phase_changed events written
+	PodsDeleted     []string // pod IDs whose deletion completed
+	PodOpsDropped   int      // tombstones and restarts the agent confirmed
 }
 
 // Ingest applies a report in one transaction (spec 09 §9.4):
@@ -53,6 +57,13 @@ type Result struct {
 //     message "waiting for agent": the agent is reporting, so the cluster is
 //     reachable, but it hasn't applied the endpoint yet.
 //
+// Then, only when the report says podsSupported (spec 13 §8 "Gate"; an
+// agent whose RBAC self-check failed omits every pod field, and treating
+// that as "all pods gone" would delete rows whose disks still exist), the
+// GPU pod parts (pods.go): inventory, pod phases, the GPU-hour ledger,
+// confirmed ops and finished pod deletions. Without podsSupported the
+// previous inventory, pod rows, ops and intervals stay as they are.
+//
 // The cluster's status (Connected, Disconnected) is not touched: it follows
 // the tunnel. Returns store.ErrNotFound if the cluster no longer exists.
 func Ingest(ctx context.Context, s *store.Store, r Report) (Result, error) {
@@ -71,7 +82,14 @@ func Ingest(ctx context.Context, s *store.Store, r Report) (Result, error) {
 		if err != nil {
 			return err
 		}
-		return in.endpoints(eps, r.Status.AppliedRevision >= c.DesiredRevision)
+		applied := r.Status.AppliedRevision >= c.DesiredRevision
+		if err := in.endpoints(eps, applied); err != nil {
+			return err
+		}
+		if !r.Status.PodsSupported {
+			return in.podsUnsupported()
+		}
+		return in.pods(applied)
 	})
 	if err != nil {
 		return Result{}, err

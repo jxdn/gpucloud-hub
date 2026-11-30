@@ -29,6 +29,10 @@ const (
 	ActionKubectl Action = "use kubectl"
 	// ActionDeploy: deploy and delete inference endpoints.
 	ActionDeploy Action = "deploy inference endpoints"
+	// ActionPods: create and manage your own GPU pods (spec 13 §1.1, D2).
+	// Admins act on any pod through ActionAdmin. Offers and templates need
+	// only ActionSelf (all four roles).
+	ActionPods Action = "manage own GPU pods"
 	// ActionAdmin: clusters, users, every token, the web terminal, every
 	// user's usage, every event.
 	ActionAdmin Action = "administer the hub"
@@ -41,6 +45,7 @@ var can = map[Action][]api.Role{
 	ActionView:          {api.RoleAdmin, api.RoleOperator, api.RoleViewer},
 	ActionKubectl:       {api.RoleAdmin, api.RoleOperator, api.RoleViewer},
 	ActionDeploy:        {api.RoleAdmin, api.RoleOperator},
+	ActionPods:          {api.RoleAdmin, api.RoleOperator, api.RoleUser},
 	ActionAdmin:         {api.RoleAdmin},
 }
 
@@ -55,3 +60,13 @@ func Can(r api.Role, a Action) bool {
 // and endpoint events). Handlers that shape their output by role call this,
 // so the rule lives next to the role table, not in handlers.
 func SeesAllEvents(r api.Role) bool { return Can(r, ActionAdmin) }
+
+// MayUseCustomImages reports whether a role may create GPU pods from a
+// custom image, when the admin switch HUB_PODS_ALLOW_CUSTOM_IMAGES is on
+// (spec 13 D3): operators and admins.
+func MayUseCustomImages(r api.Role) bool { return Can(r, ActionDeploy) }
+
+// OwnsPods reports whether a user with role r may own GPU pods. A user whose
+// role loses it (changed to viewer) has their pods stopped and orphaned, as
+// when they are disabled or deleted (spec 13 D8).
+func OwnsPods(r api.Role) bool { return Can(r, ActionPods) }

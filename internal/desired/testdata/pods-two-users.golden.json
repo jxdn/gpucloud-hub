@@ -1,0 +1,503 @@
+{
+  "revision": 5,
+  "namespace": "hub-workloads",
+  "objects": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "hub-u-aaaaaaaaaa",
+        "labels": {
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-aaaaaaaaaa",
+          "pod-security.kubernetes.io/enforce": "baseline",
+          "pod-security.kubernetes.io/warn": "restricted"
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "hub-u-bbbbbbbbbb",
+        "labels": {
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-bbbbbbbbbb",
+          "pod-security.kubernetes.io/enforce": "baseline",
+          "pod-security.kubernetes.io/warn": "restricted"
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "hub-pods-default",
+        "namespace": "hub-u-aaaaaaaaaa",
+        "labels": {
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-aaaaaaaaaa"
+        }
+      },
+      "spec": {
+        "podSelector": {},
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "hub-system"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "egress": [
+          {
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "UDP",
+                "port": 53
+              },
+              {
+                "protocol": "TCP",
+                "port": 53
+              }
+            ]
+          },
+          {
+            "to": [
+              {
+                "ipBlock": {
+                  "cidr": "0.0.0.0/0",
+                  "except": [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "100.64.0.0/10",
+                    "169.254.0.0/16"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "hub-pods-default",
+        "namespace": "hub-u-bbbbbbbbbb",
+        "labels": {
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-bbbbbbbbbb"
+        }
+      },
+      "spec": {
+        "podSelector": {},
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "hub-system"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "egress": [
+          {
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "UDP",
+                "port": 53
+              },
+              {
+                "protocol": "TCP",
+                "port": 53
+              }
+            ]
+          },
+          {
+            "to": [
+              {
+                "ipBlock": {
+                  "cidr": "0.0.0.0/0",
+                  "except": [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "100.64.0.0/10",
+                    "169.254.0.0/16"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "pod-bbbbbbbbbb-data",
+        "namespace": "hub-u-aaaaaaaaaa",
+        "labels": {
+          "app.kubernetes.io/managed-by": "hub",
+          "app.kubernetes.io/name": "gpu-pod",
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-aaaaaaaaaa",
+          "hub.local/pod-id": "pod-bbbbbbbbbb"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "50Gi"
+          }
+        },
+        "storageClassName": "local-path"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "pod-cccccccccc-data",
+        "namespace": "hub-u-bbbbbbbbbb",
+        "labels": {
+          "app.kubernetes.io/managed-by": "hub",
+          "app.kubernetes.io/name": "gpu-pod",
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-bbbbbbbbbb",
+          "hub.local/pod-id": "pod-cccccccccc"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "50Gi"
+          }
+        },
+        "storageClassName": "ceph"
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "hub-pod-user",
+        "namespace": "hub-u-aaaaaaaaaa",
+        "labels": {
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-aaaaaaaaaa"
+        }
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "hub-pod-user"
+      },
+      "subjects": [
+        {
+          "kind": "User",
+          "apiGroup": "rbac.authorization.k8s.io",
+          "name": "hub:local:alice"
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "hub-pod-user",
+        "namespace": "hub-u-bbbbbbbbbb",
+        "labels": {
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-bbbbbbbbbb"
+        }
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "hub-pod-user"
+      },
+      "subjects": [
+        {
+          "kind": "User",
+          "apiGroup": "rbac.authorization.k8s.io",
+          "name": "hub:local:bob"
+        }
+      ]
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "StatefulSet",
+      "metadata": {
+        "name": "pod-bbbbbbbbbb",
+        "namespace": "hub-u-aaaaaaaaaa",
+        "labels": {
+          "app.kubernetes.io/managed-by": "hub",
+          "app.kubernetes.io/name": "gpu-pod",
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-aaaaaaaaaa",
+          "hub.local/pod-id": "pod-bbbbbbbbbb"
+        },
+        "annotations": {
+          "hub.local/spec-hash": "61484e2ee21c4a68663d04870a343cc97bad197e0f893bb484910c8856ae9fd0"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "serviceName": "pod-bbbbbbbbbb",
+        "selector": {
+          "matchLabels": {
+            "hub.local/pod-id": "pod-bbbbbbbbbb"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/managed-by": "hub",
+              "app.kubernetes.io/name": "gpu-pod",
+              "hub.local/managed": "true",
+              "hub.local/owner": "u-aaaaaaaaaa",
+              "hub.local/pod-id": "pod-bbbbbbbbbb"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "enableServiceLinks": false,
+            "terminationGracePeriodSeconds": 10,
+            "nodeSelector": {
+              "nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3"
+            },
+            "tolerations": [
+              {
+                "key": "nvidia.com/gpu",
+                "operator": "Exists",
+                "effect": "NoSchedule"
+              }
+            ],
+            "containers": [
+              {
+                "name": "main",
+                "image": "pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be",
+                "imagePullPolicy": "IfNotPresent",
+                "command": [
+                  "sleep",
+                  "infinity"
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "7200m",
+                    "memory": "58982Mi",
+                    "nvidia.com/gpu": "1"
+                  },
+                  "limits": {
+                    "ephemeral-storage": "50Gi",
+                    "memory": "58982Mi",
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "data",
+                    "mountPath": "/workspace"
+                  },
+                  {
+                    "name": "shm",
+                    "mountPath": "/dev/shm"
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "NET_RAW"
+                    ]
+                  },
+                  "seccompProfile": {
+                    "type": "RuntimeDefault"
+                  }
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "data",
+                "persistentVolumeClaim": {
+                  "claimName": "pod-bbbbbbbbbb-data"
+                }
+              },
+              {
+                "name": "shm",
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "29491Mi"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "StatefulSet",
+      "metadata": {
+        "name": "pod-cccccccccc",
+        "namespace": "hub-u-bbbbbbbbbb",
+        "labels": {
+          "app.kubernetes.io/managed-by": "hub",
+          "app.kubernetes.io/name": "gpu-pod",
+          "hub.local/managed": "true",
+          "hub.local/owner": "u-bbbbbbbbbb",
+          "hub.local/pod-id": "pod-cccccccccc"
+        },
+        "annotations": {
+          "hub.local/spec-hash": "ecb28ba8b6c12afbac9627b27af31d4244d71fc7ca92b98fb90b9cc4f1418d30"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "serviceName": "pod-cccccccccc",
+        "selector": {
+          "matchLabels": {
+            "hub.local/pod-id": "pod-cccccccccc"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/managed-by": "hub",
+              "app.kubernetes.io/name": "gpu-pod",
+              "hub.local/managed": "true",
+              "hub.local/owner": "u-bbbbbbbbbb",
+              "hub.local/pod-id": "pod-cccccccccc"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "enableServiceLinks": false,
+            "terminationGracePeriodSeconds": 10,
+            "nodeSelector": {
+              "nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3"
+            },
+            "tolerations": [
+              {
+                "key": "nvidia.com/gpu",
+                "operator": "Exists",
+                "effect": "NoSchedule"
+              }
+            ],
+            "containers": [
+              {
+                "name": "main",
+                "image": "nvidia/cuda:12.8.2-base-ubuntu24.04@sha256:b382332b575435b081b805b15b3aa1779a350a4e513f4d0449b4d7ad098e94ff",
+                "imagePullPolicy": "IfNotPresent",
+                "command": [
+                  "sleep",
+                  "infinity"
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "7200m",
+                    "memory": "58982Mi",
+                    "nvidia.com/gpu": "1"
+                  },
+                  "limits": {
+                    "ephemeral-storage": "50Gi",
+                    "memory": "58982Mi",
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "data",
+                    "mountPath": "/workspace"
+                  },
+                  {
+                    "name": "shm",
+                    "mountPath": "/dev/shm"
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "NET_RAW"
+                    ]
+                  },
+                  "seccompProfile": {
+                    "type": "RuntimeDefault"
+                  }
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "data",
+                "persistentVolumeClaim": {
+                  "claimName": "pod-cccccccccc-data"
+                }
+              },
+              {
+                "name": "shm",
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "29491Mi"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "namespaces": [
+    "hub-workloads",
+    "hub-u-aaaaaaaaaa",
+    "hub-u-bbbbbbbbbb"
+  ]
+}

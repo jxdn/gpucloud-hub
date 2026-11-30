@@ -11,18 +11,35 @@ import (
 
 // Event types (spec 09 §6.4).
 const (
-	EventClusterCreated          = "cluster.created"
-	EventClusterConnected        = "cluster.connected"
-	EventClusterDisconnected     = "cluster.disconnected"
-	EventClusterDeleted          = "cluster.deleted"
-	EventClusterApplyError       = "cluster.apply_error"
-	EventClusterVersionSkew      = "cluster.version_skew" // doc 11 §5: hub and agent gpucloud-api minor versions differ
-	EventEndpointCreated         = "endpoint.created"
-	EventEndpointPhaseChanged    = "endpoint.phase_changed"
-	EventEndpointDeleteRequested = "endpoint.delete_requested"
-	EventEndpointDeleted         = "endpoint.deleted"
-	EventShellOpened             = "shell.opened"
-	EventShellClosed             = "shell.closed"
+	EventClusterCreated            = "cluster.created"
+	EventClusterConnected          = "cluster.connected"
+	EventClusterDisconnected       = "cluster.disconnected"
+	EventClusterDeleted            = "cluster.deleted"
+	EventClusterApplyError         = "cluster.apply_error"
+	EventClusterPodSettingsUpdated = "cluster.pod_settings_updated" // spec 13 §5: the message lists the changed fields
+	EventClusterVersionSkew        = "cluster.version_skew"         // doc 11 §5: hub and agent gpucloud-api minor versions differ
+	EventEndpointCreated           = "endpoint.created"
+	EventEndpointPhaseChanged      = "endpoint.phase_changed"
+	EventEndpointDeleteRequested   = "endpoint.delete_requested"
+	EventEndpointDeleted           = "endpoint.deleted"
+	EventShellOpened               = "shell.opened"
+	EventShellClosed               = "shell.closed"
+)
+
+// GPU pod event types (spec 13 §5.5). They carry the pod ID (AddPodEvent).
+const (
+	EventPodCreated         = "pod.created"
+	EventPodStarted         = "pod.started"
+	EventPodStopped         = "pod.stopped"
+	EventPodRestarted       = "pod.restarted"
+	EventPodPhaseChanged    = "pod.phase_changed"
+	EventPodFailed          = "pod.failed"
+	EventPodDeleteRequested = "pod.delete_requested"
+	EventPodDeleted         = "pod.deleted"
+	EventPodExecOpened      = "pod.exec_opened"
+	EventPodExecClosed      = "pod.exec_closed"
+	EventPodAdminAccess     = "pod.admin_access" // an admin who isn't the owner used exec, logs or portforward (D7)
+	EventPodOrphaned        = "pod.orphaned"
 )
 
 // Auth event types (doc 10 §14). auth.* events are admin-only in the API.
@@ -65,6 +82,7 @@ const (
 type EventFilter struct {
 	ClusterID    string
 	EndpointID   string
+	PodID        string
 	Actor        string
 	Type         string
 	TypePrefixes []string // if set, only types starting with one of these (an allowlist)
@@ -74,10 +92,23 @@ type EventFilter struct {
 // AddEvent appends an event and returns it with its ID and time set.
 // Actor and IP are stored as given (empty when unknown).
 func (o ops) AddEvent(ctx context.Context, e api.Event) (api.Event, error) {
+	return o.addEvent(ctx, e, "")
+}
+
+// AddPodEvent is AddEvent for an event about a GPU pod: it records the pod
+// ID, which EventFilter.PodID matches.
+func (o ops) AddPodEvent(ctx context.Context, podID string, e api.Event) (api.Event, error) {
+	return o.addEvent(ctx, e, podID)
+}
+
+func (o ops) addEvent(ctx context.Context, e api.Event, podID string) (api.Event, error) {
+	if podID != "" {
+		e.PodID = podID
+	}
 	e.CreatedAt = o.now().UTC().Truncate(timeResolution)
 	res, err := o.db.ExecContext(ctx,
-		`INSERT INTO events (cluster_id, endpoint_id, type, message, actor, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		nullable(e.ClusterID), nullable(e.EndpointID), e.Type, e.Message, e.Actor, e.IP, formatTime(e.CreatedAt))
+		`INSERT INTO events (cluster_id, endpoint_id, pod_id, type, message, actor, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		nullable(e.ClusterID), nullable(e.EndpointID), e.PodID, e.Type, e.Message, e.Actor, e.IP, formatTime(e.CreatedAt))
 	if err != nil {
 		return api.Event{}, fmt.Errorf("store: add event: %w", err)
 	}
@@ -96,7 +127,7 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 	case limit > MaxEventLimit:
 		limit = MaxEventLimit
 	}
-	q := `SELECT id, cluster_id, endpoint_id, type, message, actor, ip, created_at FROM events WHERE 1 = 1`
+	q := `SELECT id, cluster_id, endpoint_id, pod_id, type, message, actor, ip, created_at FROM events WHERE 1 = 1`
 	var args []any
 	if f.ClusterID != "" {
 		q += ` AND cluster_id = ?`
@@ -105,6 +136,10 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 	if f.EndpointID != "" {
 		q += ` AND endpoint_id = ?`
 		args = append(args, f.EndpointID)
+	}
+	if f.PodID != "" {
+		q += ` AND pod_id = ?`
+		args = append(args, f.PodID)
 	}
 	if f.Actor != "" {
 		q += ` AND actor = ?`
@@ -137,12 +172,13 @@ func (o ops) ListEvents(ctx context.Context, f EventFilter) ([]api.Event, error)
 		var (
 			e                     api.Event
 			clusterID, endpointID sql.NullString
+			podID                 string
 			createdAt             string
 		)
-		if err := rows.Scan(&e.ID, &clusterID, &endpointID, &e.Type, &e.Message, &e.Actor, &e.IP, &createdAt); err != nil {
+		if err := rows.Scan(&e.ID, &clusterID, &endpointID, &podID, &e.Type, &e.Message, &e.Actor, &e.IP, &createdAt); err != nil {
 			return nil, err
 		}
-		e.ClusterID, e.EndpointID = clusterID.String, endpointID.String
+		e.ClusterID, e.EndpointID, e.PodID = clusterID.String, endpointID.String, podID
 		if e.CreatedAt, err = parseTime(createdAt); err != nil {
 			return nil, err
 		}

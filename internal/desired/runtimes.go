@@ -53,7 +53,8 @@ type runtimeVolume struct {
 
 // Catalog is the hub's runtime catalog (spec 09 §8.1). Build it with NewCatalog.
 type Catalog struct {
-	defs []runtimeDef // in display order: vllm, llamacpp, mock
+	defs []runtimeDef      // in display order: vllm, llamacpp, mock
+	pods []api.PodTemplate // GPU pod templates (podtemplates.go), in display order
 }
 
 // NewCatalog returns the catalog. mockImage is HUB_MOCK_IMAGE and must not be empty.
@@ -61,7 +62,7 @@ func NewCatalog(mockImage string) (Catalog, error) {
 	if mockImage == "" {
 		return Catalog{}, errors.New("desired: mock image is required")
 	}
-	return Catalog{defs: []runtimeDef{
+	return Catalog{pods: podTemplates(mockImage), defs: []runtimeDef{
 		{
 			Runtime: api.Runtime{
 				ID:            api.RuntimeVLLM,

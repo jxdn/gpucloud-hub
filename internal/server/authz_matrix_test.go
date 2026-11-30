@@ -31,10 +31,11 @@ const (
 	view                      // the roles of these auth actions, session or token
 	deploy
 	admin
+	ownPods // auth.ActionPods; then owner or admin for /pods/{id}: 404 for others
 )
 
 func (a access) String() string {
-	return [...]string{"public", "agent token", "agent auth", "session only", "kubectl", "inference", "self", "summary", "view", "deploy", "admin"}[a]
+	return [...]string{"public", "agent token", "agent auth", "session only", "kubectl", "inference", "self", "summary", "view", "deploy", "admin", "pods"}[a]
 }
 
 // routeMatrix is the authorization table for every route the hub registers.
@@ -89,12 +90,29 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/runtimes", view},
 	{http.MethodGet, "/api/v1/inference", summary},
 	{http.MethodGet, "/api/v1/inference/{id}", summary},
+	{http.MethodGet, "/api/v1/pods/offers", self},
+	{http.MethodGet, "/api/v1/pods/templates", self},
+
+	{http.MethodPost, "/api/v1/pods", ownPods},
+	{http.MethodGet, "/api/v1/pods", ownPods}, // ?all=true: admins only, 403 for others
+	{http.MethodGet, "/api/v1/pods/{id}", ownPods},
+	{http.MethodDelete, "/api/v1/pods/{id}", ownPods},
+	{http.MethodPost, "/api/v1/pods/{id}/stop", ownPods},
+	{http.MethodPost, "/api/v1/pods/{id}/start", ownPods},
+	{http.MethodPost, "/api/v1/pods/{id}/restart", ownPods},
+	{http.MethodGet, "/api/v1/pods/{id}/logs", ownPods},
+	{http.MethodGet, "/api/v1/pods/{id}/exec", ownPods},
+	{http.MethodGet, "/api/v1/pods/{id}/portforward", ownPods},
+	{http.MethodPost, "/api/v1/pods/{id}/portforward", ownPods},
+	{http.MethodGet, "/api/v1/pods/{id}/events", ownPods},
 
 	{http.MethodPost, "/api/v1/inference", deploy},
 	{http.MethodDelete, "/api/v1/inference/{id}", deploy},
 
 	{http.MethodPost, "/api/v1/clusters", admin},
 	{http.MethodDelete, "/api/v1/clusters/{id}", admin},
+	{http.MethodGet, "/api/v1/clusters/{id}/pod-settings", admin},
+	{http.MethodPut, "/api/v1/clusters/{id}/pod-settings", admin},
 	{http.MethodGet, "/api/v1/clusters/{id}/shell", admin}, // WebSocket; plus the Origin check for cookies
 	{http.MethodGet, "/api/v1/admin/tokens", admin},
 	{http.MethodGet, "/api/v1/users", admin},
@@ -237,7 +255,7 @@ func expectedOutcome(a access, c caller) string {
 	case a == sessionOnly:
 		return "allowed"
 	}
-	need := map[access]auth.Action{view: auth.ActionView, deploy: auth.ActionDeploy, admin: auth.ActionAdmin}[a]
+	need := map[access]auth.Action{view: auth.ActionView, deploy: auth.ActionDeploy, admin: auth.ActionAdmin, ownPods: auth.ActionPods}[a]
 	if auth.Can(c.role, need) {
 		return "allowed"
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/jxdn/gpucloud-hub/internal/config"
 	"github.com/jxdn/gpucloud-hub/internal/desired"
 	"github.com/jxdn/gpucloud-hub/internal/litellm"
+	"github.com/jxdn/gpucloud-hub/internal/podexec"
 	"github.com/jxdn/gpucloud-hub/internal/shell"
 	"github.com/jxdn/gpucloud-hub/internal/store"
 )
@@ -50,7 +51,8 @@ type Server struct {
 	stopping        chan struct{} // closed when shutdown starts: long-polls answer 204
 	stopOnce        sync.Once
 
-	shells *shell.Manager // web terminal sessions (spec 09 §10); tests replace it
+	shells   *shell.Manager   // web terminal sessions (spec 09 §10); tests replace it
+	podExecs *podexec.Manager // pod terminal sessions (spec 13 §5.5)
 
 	// The LiteLLM metering add-on (spec 12); all nil when it is off.
 	meter          *litellm.Addon
@@ -82,6 +84,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		apiVersion:      version.APIVersion(),
 	}
 	s.shells = s.newShellManager()
+	s.podExecs = s.newPodExecManager()
 	if meter != nil {
 		s.meterTransport = newLiteLLMTransport()
 		s.upstream = s.newUpstreamHandler(log)
@@ -135,6 +138,34 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				// Token usage: everyone but admins sees only their own (spec 12 §4).
 				r.With(s.usageScope).Get("/usage", s.listUsage)
 				r.With(s.usageScope).Get("/usage/export.csv", s.exportUsage)
+
+				// GPU pods: what can be created (spec 13 §5.5); viewers too.
+				r.Get("/pods/offers", s.listPodOffers)
+				r.With(s.podImagePolicy).Get("/pods/templates", s.listPodTemplates)
+			})
+
+			// GPU pods: user, operator and admin, each their own; admins any
+			// (spec 13 §1.1, D2, D7). /pods/{id} answers 404 to anyone else.
+			r.Group(func(r chi.Router) {
+				r.Use(requireAction(auth.ActionPods))
+
+				r.With(s.podImagePolicy).Post("/pods", s.createPod)
+				r.With(s.podListScope).Get("/pods", s.listPods) // ?all=true: admins only
+				r.Group(func(r chi.Router) {
+					r.Use(s.podOwnerOrAdmin)
+					r.Get("/pods/{id}", s.getPod)
+					r.Delete("/pods/{id}", s.deletePod)
+					r.Post("/pods/{id}/stop", s.stopPod)
+					r.Post("/pods/{id}/start", s.startPod)
+					r.Post("/pods/{id}/restart", s.restartPod)
+					// Streams (spec 13 §5.5): the csrf middleware above checks
+					// the Origin of a cookie upgrade; pod.admin_access for D7.
+					r.Get("/pods/{id}/logs", s.podLogs)
+					r.Get("/pods/{id}/exec", s.podExec)
+					r.Get("/pods/{id}/portforward", s.podPortForward)
+					r.Post("/pods/{id}/portforward", s.podPortForward)
+					r.Get("/pods/{id}/events", s.podEvents)
+				})
 			})
 
 			// Endpoints in full to those who may see the infrastructure; to
@@ -168,6 +199,8 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 
 				r.Post("/clusters", s.createCluster)
 				r.Delete("/clusters/{id}", s.deleteCluster)
+				r.Get("/clusters/{id}/pod-settings", s.getPodSettings)
+				r.Put("/clusters/{id}/pod-settings", s.putPodSettings)
 
 				r.Get("/admin/tokens", s.listAllTokens)
 				r.Get("/users", s.listUsers)
@@ -253,6 +286,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	// closes: end them here so agents reconnect to the next hub.
 	s.closeTunnels(tunnelCloseTimeout)
 	s.shells.Shutdown(shellCloseTimeout) // hijacked too: kill the shells, delete their tokens
+	s.podExecs.Shutdown(podExecCloseTimeout)
 	err := srv.Shutdown(shutdownCtx)
 	s.background.Wait()
 	if errors.Is(err, context.DeadlineExceeded) {

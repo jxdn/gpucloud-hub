@@ -71,7 +71,7 @@ func (f *fixture) open(t *testing.T) *Store {
 }
 
 // numMigrations is the number of files in migrations/.
-const numMigrations = 3
+const numMigrations = 4
 
 func TestOpenAppliesMigrations(t *testing.T) {
 	f := newFixture(t)
@@ -80,7 +80,8 @@ func TestOpenAppliesMigrations(t *testing.T) {
 	var n int
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n))
 	require.Equal(t, numMigrations, n)
-	for _, table := range []string{"clusters", "endpoints", "events", "users", "sessions", "api_tokens"} {
+	for _, table := range []string{"clusters", "endpoints", "events", "users", "sessions", "api_tokens",
+		"pods", "pod_gpu_intervals", "cluster_pod_settings", "pod_cluster_ops"} {
 		require.NoError(t, f.s.sqlDB.QueryRowContext(ctx,
 			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n))
 		require.Equal(t, 1, n, "table %s", table)
@@ -134,7 +135,8 @@ func TestMigrationsApplyOnlyMissingOnes(t *testing.T) {
 		"migrations/0001_init.sql":         {Data: []byte(`this would fail if it ran again`)},
 		"migrations/0002_auth.sql":         {Data: []byte(`this would fail if it ran again`)},
 		"migrations/0003_version_skew.sql": {Data: []byte(`this would fail if it ran again`)},
-		"migrations/0004_extra.sql":        {Data: []byte(`CREATE TABLE extra (x INTEGER); CREATE TABLE extra2 (y INTEGER);`)},
+		"migrations/0004_pods.sql":         {Data: []byte(`this would fail if it ran again`)},
+		"migrations/0005_extra.sql":        {Data: []byte(`CREATE TABLE extra (x INTEGER); CREATE TABLE extra2 (y INTEGER);`)},
 	}
 	require.NoError(t, f.s.migrate(ctx, fsys))
 	require.NoError(t, f.s.migrate(ctx, fsys))
@@ -154,10 +156,11 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 		"migrations/0001_init.sql":         {Data: []byte(`-- already applied`)},
 		"migrations/0002_auth.sql":         {Data: []byte(`-- already applied`)},
 		"migrations/0003_version_skew.sql": {Data: []byte(`-- already applied`)},
-		"migrations/0004_bad.sql":          {Data: []byte(`CREATE TABLE half (x INTEGER); NOT VALID SQL;`)},
+		"migrations/0004_pods.sql":         {Data: []byte(`-- already applied`)},
+		"migrations/0005_bad.sql":          {Data: []byte(`CREATE TABLE half (x INTEGER); NOT VALID SQL;`)},
 	}
 	err := f.s.migrate(ctx, fsys)
-	require.ErrorContains(t, err, "0004_bad.sql")
+	require.ErrorContains(t, err, "0005_bad.sql")
 
 	var n int
 	require.NoError(t, f.s.sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n))

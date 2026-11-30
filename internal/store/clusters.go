@@ -83,14 +83,22 @@ func (o ops) ListClusters(ctx context.Context) ([]Cluster, error) {
 	return out, rows.Err()
 }
 
-// DeleteCluster deletes the cluster; its endpoints go with it (ON DELETE CASCADE).
-// Events are kept. Returns ErrNotFound if there is no such cluster.
+// DeleteCluster deletes the cluster; its endpoints, GPU pods, pod settings
+// and pod ops go with it (ON DELETE CASCADE). Events and the GPU-hour
+// ledger are kept; its open intervals are closed now first (spec 13 §5.6).
+// Returns ErrNotFound if there is no such cluster.
 func (o ops) DeleteCluster(ctx context.Context, id string) error {
-	res, err := o.db.ExecContext(ctx, `DELETE FROM clusters WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("store: delete cluster %s: %w", id, err)
-	}
-	return expectOne(res, "cluster", id)
+	return o.atomic(ctx, func(tx *Tx) error {
+		if _, err := tx.db.ExecContext(ctx, `UPDATE pod_gpu_intervals SET ended_at = max(?, scheduled_at)
+			WHERE cluster_id = ? AND ended_at IS NULL`, formatTime(tx.now()), id); err != nil {
+			return fmt.Errorf("store: close intervals of cluster %s: %w", id, err)
+		}
+		res, err := tx.db.ExecContext(ctx, `DELETE FROM clusters WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("store: delete cluster %s: %w", id, err)
+		}
+		return expectOne(res, "cluster", id)
+	})
 }
 
 // SetClusterStatus records a tunnel connect or disconnect.
