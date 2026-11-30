@@ -62,7 +62,7 @@ func NewCatalog(mockImage string) (Catalog, error) {
 	if mockImage == "" {
 		return Catalog{}, errors.New("desired: mock image is required")
 	}
-	return Catalog{pods: podTemplates(mockImage), defs: []runtimeDef{
+	return Catalog{pods: podTemplates(), defs: []runtimeDef{
 		{
 			Runtime: api.Runtime{
 				ID:            api.RuntimeVLLM,

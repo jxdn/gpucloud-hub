@@ -286,7 +286,7 @@ func TestPodTemplates(t *testing.T) {
 	require.Equal(t, []string{"cuda-base", "pytorch", "jupyter-pytorch", "vllm", "mock", "custom"}, ids(c.PodTemplates(true, true)))
 	mock, ok := c.PodTemplate(TemplateMock)
 	require.True(t, ok, "hidden templates still look up")
-	require.Equal(t, fakeMockImage, mock.Image)
+	require.Equal(t, PodMockImage, mock.Image, "pods use busybox, not the endpoint mock image")
 	for _, tpl := range c.PodTemplates(false, true) {
 		if tpl.Custom {
 			require.Empty(t, tpl.Image)

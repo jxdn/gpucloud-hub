@@ -10,6 +10,9 @@ import (
 // Each supports CUDA 12.8 (Blackwell).
 const (
 	// CUDABaseImage: CUDA 12.8.2 base on Ubuntu 24.04 (multi-arch index), built 2026-04-27.
+	// PodMockImage is the hidden mock pod template's image: busybox, so the
+	// e2e can exec into it (the mockllm image is distroless, with no shell).
+	PodMockImage  = "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 	CUDABaseImage = "nvidia/cuda:12.8.2-base-ubuntu24.04@sha256:b382332b575435b081b805b15b3aa1779a350a4e513f4d0449b4d7ad098e94ff"
 	// PyTorchImage: PyTorch 2.11.0, CUDA 12.8, cuDNN 9 runtime (linux/amd64), built 2026-03-23.
 	PyTorchImage = "pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be"
@@ -39,7 +42,7 @@ const (
 func int64p(v int64) *int64 { return &v }
 
 // podTemplates builds the catalog's pod templates, in display order.
-func podTemplates(mockImage string) []api.PodTemplate {
+func podTemplates() []api.PodTemplate {
 	sleep := []string{"sleep", "infinity"}
 	return []api.PodTemplate{
 		{
@@ -75,7 +78,7 @@ func podTemplates(mockImage string) []api.PodTemplate {
 		{
 			ID: TemplateMock, DisplayName: "Mock (testing)",
 			Description: "A tiny image for tests and demos. No GPU software.",
-			Image:       mockImage, DefaultDiskGiB: 10, MinDiskGiB: 10, Command: sleep, Hidden: true,
+			Image:       PodMockImage, DefaultDiskGiB: 10, MinDiskGiB: 10, Command: sleep, Hidden: true,
 		},
 		{
 			ID: TemplateCustom, DisplayName: "Custom image",
