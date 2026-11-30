@@ -117,6 +117,19 @@ var manifest = template.Must(template.New("install").
 // cluster-wide; hub:operators (edit) and hub:viewers (view) are bound in
 // hub-workloads only, so they can't reach hub-system (the agent's token) or
 // other tenants' namespaces on a shared cluster.
+//
+// GPU pods (spec 13 §4.3): the agent creates a hub-u-<userId> namespace per
+// user with pods, and binds the ClusterRole hub-pod-user there to the user's
+// impersonated identity (exec, port-forward, logs and events of their own
+// pods; no create on workloads, so nobody bypasses the hub). For that the
+// agent may manage namespaces, StatefulSets, Services, PVCs, NetworkPolicies
+// and RoleBindings cluster-wide, bind hub-pod-user (and holds its rules
+// itself), delete pods (restarts), read StorageClasses, and impersonate the
+// group hub:users. RBAC can't scope by namespace prefix, so the agent's own
+// guard is the control there. hub:users is bound to nothing here: pod access
+// comes only from the per-namespace RoleBinding. Clusters installed before
+// this must re-apply the manifest; until then the agent reports
+// podsSupported=false.
 const manifestTemplate = `# NUS-IT GPU Cloud agent for cluster {{ .ClusterID }}.
 # This file contains the cluster's agent token: treat it as a secret.
 apiVersion: v1
@@ -153,13 +166,70 @@ rules:
     verbs: ["impersonate"]
   - apiGroups: [""]
     resources: ["groups"]
-    resourceNames: ["hub:admins", "hub:operators", "hub:viewers"]
+    resourceNames: ["hub:admins", "hub:operators", "hub:viewers", "hub:users"]
     verbs: ["impersonate"]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch"]
   - nonResourceURLs: ["/version", "/api", "/apis", "/apis/*"]
     verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["hub-pod-user"]
+    verbs: ["bind"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/portforward"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hub-pod-user
+  labels:
+    app.kubernetes.io/name: hub-agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/portforward"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

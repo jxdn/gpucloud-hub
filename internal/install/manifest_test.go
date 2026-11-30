@@ -91,6 +91,7 @@ func TestManifestStructure(t *testing.T) {
 		"Namespace/hub-workloads",
 		"ServiceAccount/hub-agent",
 		"ClusterRole/hub-agent",
+		"ClusterRole/hub-pod-user",
 		"ClusterRoleBinding/hub-agent",
 		"Role/hub-agent-workloads",
 		"RoleBinding/hub-agent-workloads",
@@ -105,11 +106,13 @@ func TestManifestStructure(t *testing.T) {
 	require.Equal(t, 1, strings.Count(string(got), "name: cluster-admin"))
 	require.NotContains(t, string(got), "\t", "YAML must not contain tabs")
 
-	// The user role has no kubectl (doc 10 §2): no group to impersonate, no binding.
+	// The user role has no kubectl (doc 10 §2): its kube group is empty. For
+	// pods (spec 13 §1.1) the agent may impersonate hub:users, but the
+	// manifest binds nothing to it: the group appears only in that list.
 	require.Empty(t, api.KubeGroupForRole(api.RoleUser))
-	require.Equal(t, 1, strings.Count(string(got), `resourceNames: ["hub:admins", "hub:operators", "hub:viewers"]`),
-		"the agent may impersonate exactly the three groups")
-	require.NotContains(t, string(got), "hub:user")
+	require.Equal(t, 1, strings.Count(string(got), `resourceNames: ["hub:admins", "hub:operators", "hub:viewers", "hub:users"]`),
+		"the agent may impersonate exactly the four groups")
+	require.Equal(t, 1, strings.Count(string(got), "hub:users"))
 }
 
 func TestCAIsCanonicalised(t *testing.T) {

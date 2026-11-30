@@ -339,7 +339,7 @@ func TestInstallManifestHeadersAndErrorBody(t *testing.T) {
 func secretDoc(t *testing.T, manifest string) map[string]string {
 	t.Helper()
 	docs := strings.Split(manifest, "\n---\n")
-	require.Len(t, docs, 12)
+	require.Len(t, docs, 13) // includes ClusterRole hub-pod-user (spec 13 §4.3)
 	for _, d := range docs {
 		var obj struct {
 			Kind       string            `yaml:"kind"`

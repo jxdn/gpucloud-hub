@@ -59,7 +59,7 @@ func TestManifestParsesAsYAML(t *testing.T) {
 	got, err := Render(p)
 	require.NoError(t, err)
 	docs := parseDocs(t, got)
-	require.Len(t, docs, 12)
+	require.Len(t, docs, 13)
 
 	// Secret: spec 09 §9.9 item 4 and doc 11 §2.5.
 	sec := find(t, docs, "Secret", "hub-agent")
@@ -94,15 +94,49 @@ func TestManifestParsesAsYAML(t *testing.T) {
 	require.Equal(t, "hub-agent", dig(t, dep, "spec", "template", "spec", "serviceAccountName"))
 	require.Equal(t, dig(t, dep, "spec", "selector", "matchLabels"), dig(t, dep, "spec", "template", "metadata", "labels"))
 
-	// RBAC: doc 10 §9.3.
+	// RBAC: doc 10 §9.3, plus GPU pods (spec 13 §4.3).
+	manage := []any{"get", "list", "watch", "create", "patch", "delete"}
+	read := []any{"get", "list", "watch"}
+	podUserRules := []any{
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": read},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"pods/exec", "pods/portforward"}, "verbs": []any{"create", "get"}},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"pods/log"}, "verbs": []any{"get"}},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"events"}, "verbs": read},
+	}
 	cr := find(t, docs, "ClusterRole", "hub-agent")
 	require.Equal(t, []any{
 		map[string]any{"apiGroups": []any{""}, "resources": []any{"users"}, "verbs": []any{"impersonate"}},
 		map[string]any{"apiGroups": []any{""}, "resources": []any{"groups"},
-			"resourceNames": []any{"hub:admins", "hub:operators", "hub:viewers"}, "verbs": []any{"impersonate"}},
-		map[string]any{"apiGroups": []any{""}, "resources": []any{"nodes"}, "verbs": []any{"get", "list", "watch"}},
+			"resourceNames": []any{"hub:admins", "hub:operators", "hub:viewers", "hub:users"}, "verbs": []any{"impersonate"}},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"nodes"}, "verbs": read},
 		map[string]any{"nonResourceURLs": []any{"/version", "/api", "/apis", "/apis/*"}, "verbs": []any{"get"}},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"namespaces"}, "verbs": manage},
+		map[string]any{"apiGroups": []any{"apps"}, "resources": []any{"statefulsets"}, "verbs": manage},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"services", "persistentvolumeclaims"}, "verbs": manage},
+		map[string]any{"apiGroups": []any{"networking.k8s.io"}, "resources": []any{"networkpolicies"}, "verbs": manage},
+		map[string]any{"apiGroups": []any{"rbac.authorization.k8s.io"}, "resources": []any{"rolebindings"}, "verbs": manage},
+		map[string]any{"apiGroups": []any{"rbac.authorization.k8s.io"}, "resources": []any{"clusterroles"},
+			"resourceNames": []any{"hub-pod-user"}, "verbs": []any{"bind"}},
+		map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"get", "list", "watch", "delete"}},
+		// The agent holds every hub-pod-user permission, so it may grant them.
+		podUserRules[1], podUserRules[2], podUserRules[3],
+		map[string]any{"apiGroups": []any{"storage.k8s.io"}, "resources": []any{"storageclasses"}, "verbs": read},
+		map[string]any{"apiGroups": []any{"authorization.k8s.io"}, "resources": []any{"selfsubjectaccessreviews"}, "verbs": []any{"create"}},
 	}, cr["rules"])
+
+	// hub-pod-user (spec 13 §3.1, §4.3): what a pod's owner may do in their
+	// namespace. Read, exec, port-forward, logs and events; nothing that
+	// creates or changes workloads.
+	pu := find(t, docs, "ClusterRole", "hub-pod-user")
+	require.Equal(t, podUserRules, pu["rules"])
+	for _, r := range pu["rules"].([]any) {
+		for _, v := range dig(t, r, "verbs").([]any) {
+			if v == "create" {
+				require.Subset(t, []any{"pods/exec", "pods/portforward"}, dig(t, r, "resources"), "create only on exec and portforward")
+			}
+			require.NotContains(t, []any{"*", "update", "patch", "delete", "deletecollection"}, v)
+		}
+	}
 
 	role := find(t, docs, "Role", "hub-agent-workloads")
 	require.Equal(t, "hub-workloads", dig(t, role, "metadata", "namespace"))
@@ -140,6 +174,19 @@ func TestManifestParsesAsYAML(t *testing.T) {
 		require.Equal(t, []any{map[string]any{
 			"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": want[0],
 		}}, b["subjects"], name)
+	}
+
+	// No binding of any kind names hub:users (spec 13 §1.1), and nothing in
+	// the manifest binds hub-pod-user: the agent does, per user namespace.
+	for _, d := range docs {
+		if d["kind"] != "ClusterRoleBinding" && d["kind"] != "RoleBinding" {
+			continue
+		}
+		require.NotEqual(t, "hub-pod-user", dig(t, d, "roleRef", "name"))
+		subjects, _ := d["subjects"].([]any)
+		for _, s := range subjects {
+			require.NotEqual(t, "hub:users", dig(t, s, "name"), "binding for hub:users: %v", d["metadata"])
+		}
 	}
 
 	// Nothing but hub-admins binds a hub group cluster-wide.
@@ -190,7 +237,7 @@ func TestManifestQuotesSpecialValues(t *testing.T) {
 	got, err := Render(p)
 	require.NoError(t, err)
 	docs := parseDocs(t, got)
-	require.Len(t, docs, 12)
+	require.Len(t, docs, 13)
 	sec := find(t, docs, "Secret", "hub-agent")
 	require.Equal(t, p.HubURL, dig(t, sec, "stringData", "HUB_URL"))
 	require.Len(t, dig(t, sec, "stringData"), 3)
