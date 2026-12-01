@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- P2-8 (spec 13 §10.5; needs gpucloud-api v0.15.0): `GET /api/v1/system/status` adds
+  `pods: {linksEnabled, linksBaseUrl?, sshEnabled}` from `HUB_PODS_PUBLIC_URL` and
+  `HUB_POD_TOOLS_IMAGE`, for every role.
+
 - P2-3, SSH into pods (spec 13 §10.4; needs gpucloud-api v0.14.0). `HUB_POD_TOOLS_IMAGE`
   (unset = no change; goldens byte-identical): every GPU pod gets a `hub-tools` init container
   that copies static dropbear, dropbearkey, busybox and `start-sshd` from the new

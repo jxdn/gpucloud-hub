@@ -111,9 +111,14 @@ func (s *Server) serveAux(ctx context.Context, ln net.Listener, h http.Handler) 
 
 // systemStatus handles GET /api/v1/system/status (viewer): which add-ons
 // are on and whether they work (spec 12 §2, §5). The portal shows "Usage
-// metering is not enabled" from it.
+// metering is not enabled" from it, and hides pod Open/SSH buttons the hub
+// does not offer (spec 13 §10.5).
 func (s *Server) systemStatus(w http.ResponseWriter, r *http.Request) {
-	var st api.SystemStatus
+	st := api.SystemStatus{Pods: api.PodsStatus{
+		LinksEnabled: s.cfg.PodsPublicURL != "",
+		LinksBaseURL: s.cfg.PodsPublicURL,
+		SSHEnabled:   s.cfg.PodToolsImage != "",
+	}}
 	if s.meter != nil {
 		st.LiteLLM.Enabled = true
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)

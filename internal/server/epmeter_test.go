@@ -676,14 +676,16 @@ func TestSystemStatus(t *testing.T) {
 	h := newTestHub(t)
 	resp := h.do(t, http.MethodGet, "/api/v1/system/status", "")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.JSONEq(t, `{"litellm":{"enabled":false,"healthy":false}}`, readBody(t, resp))
+	require.JSONEq(t, `{"litellm":{"enabled":false,"healthy":false},
+		"pods":{"linksEnabled":false,"sshEnabled":false}}`, readBody(t, resp))
 
 	m := newMeteredHub(t, newFakeOpenAI())
 	viewer := m.addUser(t, "vera", api.RoleViewer)
 	vtok := m.newToken(t, viewer.ID, "v")
 	resp = m.send(t, http.MethodGet, "/api/v1/system/status", "", "Authorization", "Bearer "+vtok)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.JSONEq(t, `{"litellm":{"enabled":true,"healthy":true}}`, readBody(t, resp))
+	require.JSONEq(t, `{"litellm":{"enabled":true,"healthy":true},
+		"pods":{"linksEnabled":false,"sshEnabled":false}}`, readBody(t, resp))
 
 	m.litellm.srv.Close()
 	resp = m.send(t, http.MethodGet, "/api/v1/system/status", "", "Authorization", "Bearer "+vtok)
@@ -691,6 +693,20 @@ func TestSystemStatus(t *testing.T) {
 	require.True(t, st.LiteLLM.Enabled)
 	require.False(t, st.LiteLLM.Healthy)
 	require.Contains(t, st.LiteLLM.Message, api.CodeMeteringUnavailable)
+}
+
+// Spec 13 §10.5: pod capability flags, seen by every role.
+func TestSystemStatusPods(t *testing.T) {
+	h := newTestHub(t, func(c *config.Config) {
+		c.PodsListenAddr, c.PodsPublicURL = ":0", "https://hub.example:8444"
+		c.PodToolsImage = "gpucloud-podtools:dev"
+	})
+	viewer := h.addUser(t, "vera", api.RoleViewer)
+	vtok := h.newToken(t, viewer.ID, "v")
+	resp := h.send(t, http.MethodGet, "/api/v1/system/status", "", "Authorization", "Bearer "+vtok)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	st := decode[api.SystemStatus](t, resp)
+	require.Equal(t, api.PodsStatus{LinksEnabled: true, LinksBaseURL: "https://hub.example:8444", SSHEnabled: true}, st.Pods)
 }
 
 // Spec 12 §3.3: revoking a token deletes its LiteLLM key, best-effort.
