@@ -624,3 +624,27 @@ func TestPodEvents(t *testing.T) {
 	require.Equal(t, api.KubernetesEventsUnavailable, list.KubernetesEvents)
 	require.Empty(t, list.Items)
 }
+
+// TestPodForwardSSHPort: port 2222 (api.SSHPort) is forwardable on any pod
+// only while the hub runs SSH in pods (HUB_POD_TOOLS_IMAGE; spec 13 §10.4).
+func TestPodForwardSSHPort(t *testing.T) {
+	pod := store.Pod{Pod: api.Pod{Ports: []api.PodPort{{Port: 8888}}}}
+	q := url.Values{"ports": {"2222,8888"}}
+	_, verr := podForwardPorts(pod, q, false)
+	require.NotNil(t, verr)
+	require.Contains(t, verr.Error(), `"2222" is not a declared port; must be among the pod's ports: 8888`)
+	got, verr := podForwardPorts(pod, q, true)
+	require.Nil(t, verr)
+	require.Equal(t, []string{"2222", "8888"}, got)
+	_, verr = podForwardPorts(pod, url.Values{"ports": {"22"}}, true)
+	require.Contains(t, verr.Error(), "8888, 2222")
+	// A pod with no ports at all still gets SSH.
+	got, verr = podForwardPorts(store.Pod{}, url.Values{"ports": {"2222"}}, true)
+	require.Nil(t, verr)
+	require.Equal(t, []string{"2222"}, got)
+
+	h := newStreamHub(t, func(c *config.Config) { c.PodToolsImage = "gpucloud-podtools:dev" })
+	resp := h.as(t, "op", http.MethodPost, "/api/v1/pods/"+h.pods["op"].ID+"/portforward?ports=2222")
+	_ = resp.Body.Close()
+	require.Equal(t, "ports=2222", h.api.last(t, "/portforward").Query)
+}

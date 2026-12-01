@@ -57,12 +57,22 @@ type Catalog struct {
 	pods []api.PodTemplate // GPU pod templates (podtemplates.go), in display order
 
 	podsPublicURL string // HUB_PODS_PUBLIC_URL; "" = browser links off (spec 13 §10.2)
+	podToolsImage string // HUB_POD_TOOLS_IMAGE; "" = no SSH server in pods (spec 13 §10.4)
 }
 
 // WithPodLinks returns the catalog rendering Jupyter pods for browser links
 // on the pods origin publicURL (HUB_PODS_PUBLIC_URL; "" = off).
 func (c Catalog) WithPodLinks(publicURL string) Catalog {
 	c.podsPublicURL = publicURL
+	return c
+}
+
+// WithPodTools returns the catalog rendering GPU pods with the pod tools
+// image (HUB_POD_TOOLS_IMAGE; "" = off): an init container copies dropbear
+// and busybox into the pod and a postStart hook starts SSH on
+// api.SSHPort (spec 13 §10.4).
+func (c Catalog) WithPodTools(image string) Catalog {
+	c.podToolsImage = image
 	return c
 }
 

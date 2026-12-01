@@ -226,11 +226,15 @@ func (s *Server) podLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 // podForwardPorts validates ?ports= (repeated or comma-separated): every
-// port must be one the pod declares.
-func podForwardPorts(p store.Pod, in url.Values) ([]string, *api.ValidationError) {
-	declared := make([]string, 0, len(p.Ports))
+// port must be one the pod declares, or api.SSHPort when the hub runs SSH
+// in pods (ssh: HUB_POD_TOOLS_IMAGE is set; spec 13 §10.4).
+func podForwardPorts(p store.Pod, in url.Values, ssh bool) ([]string, *api.ValidationError) {
+	declared := make([]string, 0, len(p.Ports)+1)
 	for _, pp := range p.Ports {
 		declared = append(declared, strconv.Itoa(pp.Port))
+	}
+	if sshPort := strconv.Itoa(api.SSHPort); ssh && !slices.Contains(declared, sshPort) {
+		declared = append(declared, sshPort)
 	}
 	var out []string
 	for _, v := range in["ports"] {
@@ -267,7 +271,7 @@ func podPortsHint(declared []string, bad string) string {
 // an upgrade-aware reverse proxy (WebSocket or SPDY, as the client chooses)
 // to the pod's portforward subresource. Only declared ports are passed on.
 func (s *Server) podPortForward(w http.ResponseWriter, r *http.Request) {
-	ports, verr := podForwardPorts(podFrom(r.Context()).pod, r.URL.Query())
+	ports, verr := podForwardPorts(podFrom(r.Context()).pod, r.URL.Query(), s.cfg.PodToolsImage != "")
 	if verr != nil {
 		writeError(w, http.StatusBadRequest, api.CodeValidation, verr.Error())
 		return

@@ -104,6 +104,7 @@ type gpuPodSpec struct {
 	NodeSelector                  map[string]string   `json:"nodeSelector"`
 	Tolerations                   []toleration        `json:"tolerations"`
 	SecurityContext               *podSecurityContext `json:"securityContext,omitempty"`
+	InitContainers                []gpuContainer      `json:"initContainers,omitempty"`
 	Containers                    []gpuContainer      `json:"containers"`
 	Volumes                       []gpuVolume         `json:"volumes"`
 }
@@ -123,6 +124,19 @@ type gpuContainer struct {
 	Resources       resources                `json:"resources"`
 	VolumeMounts    []volumeMount            `json:"volumeMounts"`
 	SecurityContext containerSecurityContext `json:"securityContext"`
+	Lifecycle       *lifecycle               `json:"lifecycle,omitempty"`
+}
+
+type lifecycle struct {
+	PostStart *lifecycleHandler `json:"postStart,omitempty"`
+}
+
+type lifecycleHandler struct {
+	Exec execAction `json:"exec"`
+}
+
+type execAction struct {
+	Command []string `json:"command"`
 }
 
 type containerSecurityContext struct {

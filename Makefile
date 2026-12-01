@@ -30,8 +30,9 @@ BUILDER        ?= gpucloud-multiarch
 BUILDKIT_IMAGE ?= moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
 IMAGE_BUILD_ARGS := --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT)
 HUB_IMAGE      ?= gpucloud-hub:$(IMAGE_TAG)
+PODTOOLS_IMAGE ?= gpucloud-podtools:$(IMAGE_TAG)
 
-.PHONY: images image image-load buildx-builder
+.PHONY: images image image-load image-podtools image-load-podtools buildx-builder
 
 images: image
 
@@ -41,6 +42,14 @@ image: buildx-builder
 
 image-load:
 	docker buildx build --load $(IMAGE_BUILD_ARGS) -t $(HUB_IMAGE) -f Dockerfile .
+
+# The pod tools image (spec 13 §10.4): static dropbear and busybox.
+image-podtools: buildx-builder
+	docker buildx build --builder $(BUILDER) --platform $(PLATFORMS) --output $(IMAGE_OUTPUT) \
+		--build-arg VERSION=$(VERSION) -t $(PODTOOLS_IMAGE) -f Dockerfile.podtools .
+
+image-load-podtools:
+	docker buildx build --load --build-arg VERSION=$(VERSION) -t $(PODTOOLS_IMAGE) -f Dockerfile.podtools .
 
 buildx-builder:
 	@docker buildx inspect $(BUILDER) >/dev/null 2>&1 || \

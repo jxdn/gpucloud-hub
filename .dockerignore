@@ -5,6 +5,7 @@
 !go.sum
 !cmd/
 !internal/
+!podtools/
 **/*_test.go
 **/testdata/
 **/*.pem

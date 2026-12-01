@@ -51,13 +51,13 @@ func podTemplates() []api.PodTemplate {
 			ID: TemplateCUDABase, DisplayName: "CUDA base (Ubuntu 24.04)",
 			Description: "A plain CUDA 12.8 runtime on Ubuntu. Install what you need.",
 			Image:       CUDABaseImage, MinCUDA: api.CUDAVersion{Major: 12, Minor: 8},
-			DefaultDiskGiB: 20, MinDiskGiB: 10, Command: sleep,
+			DefaultDiskGiB: 20, MinDiskGiB: 10, Command: sleep, User: "root",
 		},
 		{
 			ID: TemplatePyTorch, DisplayName: "PyTorch",
 			Description: "PyTorch 2.11 with CUDA 12.8 and cuDNN 9. Open a terminal to work.",
 			Image:       PyTorchImage, MinCUDA: api.CUDAVersion{Major: 12, Minor: 8},
-			DefaultDiskGiB: 50, MinDiskGiB: 20, Command: sleep,
+			DefaultDiskGiB: 50, MinDiskGiB: 20, Command: sleep, User: "root",
 		},
 		{
 			ID: TemplateJupyterPyTorch, DisplayName: "Jupyter + PyTorch",
@@ -69,19 +69,19 @@ func podTemplates() []api.PodTemplate {
 			// The token comes from the JUPYTER_TOKEN env (Jupyter Server reads
 			// it), not from an argument a process listing would show.
 			Args:    []string{"start-notebook.py", "--ServerApp.root_dir=/workspace"},
-			FSGroup: int64p(100), Jupyter: true,
+			FSGroup: int64p(100), Jupyter: true, User: "jovyan",
 		},
 		{
 			ID: TemplateVLLM, DisplayName: "vLLM dev box",
 			Description: "The vLLM serving image, idle, for experiments. Run vllm serve yourself.",
 			Image:       VLLMImage, MinCUDA: api.CUDAVersion{Major: 12, Minor: 8},
-			DefaultDiskGiB: 100, MinDiskGiB: 50, Command: sleep,
+			DefaultDiskGiB: 100, MinDiskGiB: 50, Command: sleep, User: "root",
 			Ports: []api.PodPort{{Port: 8000, Name: "http"}},
 		},
 		{
 			ID: TemplateMock, DisplayName: "Mock (testing)",
 			Description: "A tiny image for tests and demos. No GPU software.",
-			Image:       PodMockImage, DefaultDiskGiB: 10, MinDiskGiB: 10, Command: sleep, Hidden: true,
+			Image:       PodMockImage, DefaultDiskGiB: 10, MinDiskGiB: 10, Command: sleep, Hidden: true, User: "root",
 		},
 		{
 			ID: TemplateCustom, DisplayName: "Custom image",

@@ -257,6 +257,9 @@ func (c Catalog) renderPod(p Pod, settings api.ClusterPodSettings) ([]keyedObjec
 			},
 		},
 	}
+	if c.podToolsImage != "" {
+		c.addPodTools(&tmpl.Spec, p)
+	}
 	replicas := int32(1)
 	if p.Desired == api.PodDesiredStopped {
 		replicas = 0
@@ -322,6 +325,60 @@ func (c Catalog) podArgs(tpl api.PodTemplate, p Pod) []string {
 		"--ServerApp.base_url=/p/"+p.ID+"/8888/",
 		"--ServerApp.allow_origin="+c.podsPublicURL,
 		"--ServerApp.trust_xheaders=True")
+}
+
+// Pod tools (spec 13 §10.4): what HUB_POD_TOOLS_IMAGE adds to a GPU pod.
+const (
+	podToolsContainer = "hub-tools"
+	podToolsBinDir    = "/hub/bin" // dropbear, dropbearkey, busybox, start-sshd; read-only in the main container
+	podToolsSSHDir    = "/hub/ssh" // the authorized_keys dir (u/), the pid file and, without a writable /workspace, the host key
+	podToolsSSHPort   = "hub-ssh"  // the container port's name
+)
+
+// addPodTools adds the pod tools: the hub-tools init container copies the
+// static binaries into the hub-bin emptyDir, and a postStart hook runs
+// start-sshd, which starts dropbear on api.SSHPort as the image's user.
+// start-sshd always exits 0, so SSH trouble never stops the pod. The init
+// container also makes /hub/ssh sticky when it can, so no other user in the
+// pod can replace the pod user's keys directory. The SSH port is not in the
+// Service: it is reached only by port-forward.
+func (c Catalog) addPodTools(spec *gpuPodSpec, p Pod) {
+	main := &spec.Containers[0]
+	spec.InitContainers = []gpuContainer{{
+		Name:            podToolsContainer,
+		Image:           c.podToolsImage,
+		ImagePullPolicy: "IfNotPresent",
+		Command: []string{"/podtools/busybox", "sh", "-c",
+			"/podtools/busybox cp -p /podtools/* " + podToolsBinDir + "/ && { /podtools/busybox chmod 1777 " + podToolsSSHDir + " 2>/dev/null; true; }"},
+		Resources: resources{
+			Requests: map[string]string{"cpu": "10m", "memory": "16Mi"},
+			Limits:   map[string]string{"memory": "64Mi"},
+		},
+		VolumeMounts:    []volumeMount{{Name: "hub-bin", MountPath: podToolsBinDir}, {Name: "hub-ssh", MountPath: podToolsSSHDir}},
+		SecurityContext: main.SecurityContext,
+	}}
+	main.VolumeMounts = append(main.VolumeMounts,
+		volumeMount{Name: "hub-bin", MountPath: podToolsBinDir, ReadOnly: true},
+		volumeMount{Name: "hub-ssh", MountPath: podToolsSSHDir})
+	main.Lifecycle = &lifecycle{PostStart: &lifecycleHandler{Exec: execAction{
+		Command: []string{podToolsBinDir + "/busybox", "sh", podToolsBinDir + "/start-sshd"}}}}
+	// A pod made before port 2222 was reserved may declare it: then its app
+	// owns the port and dropbear simply fails to bind.
+	declared, named := false, false
+	for _, pp := range p.Ports {
+		declared = declared || pp.Port == api.SSHPort
+		named = named || pp.Name == podToolsSSHPort
+	}
+	if !declared {
+		port := containerPort{Name: podToolsSSHPort, ContainerPort: api.SSHPort, Protocol: "TCP"}
+		if named {
+			port.Name = "" // the name is optional; a user port already has it
+		}
+		main.Ports = append(main.Ports, port)
+	}
+	spec.Volumes = append(spec.Volumes,
+		gpuVolume{Name: "hub-bin", EmptyDir: &emptyDir{SizeLimit: "32Mi"}},
+		gpuVolume{Name: "hub-ssh", EmptyDir: &emptyDir{SizeLimit: "1Mi"}})
 }
 
 // PodPVCName is the name of a pod's disk: <podId>-data.

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- P2-3, SSH into pods (spec 13 §10.4; needs gpucloud-api v0.14.0). `HUB_POD_TOOLS_IMAGE`
+  (unset = no change; goldens byte-identical): every GPU pod gets a `hub-tools` init container
+  that copies static dropbear, dropbearkey, busybox and `start-sshd` from the new
+  `gpucloud-podtools` image (`Dockerfile.podtools`, `make image-podtools` /
+  `image-load-podtools`) into the `hub-bin` emptyDir (read-only at `/hub/bin`), a `hub-ssh`
+  emptyDir at `/hub/ssh`, a postStart hook that starts dropbear on port 2222 as the image's
+  user (host key in `/workspace/.hub-ssh`, keys in `/hub/ssh/u`; it never fails the pod), and
+  container port 2222 (`hub-ssh`; not in the Service). Port-forward accepts 2222 on any pod
+  while it is set. Templates carry `user` (`jovyan` for Jupyter, `root` otherwise). dropbear
+  carries one local patch: its permission walk stops at the authorized_keys directory, because
+  an emptyDir is always mode 0777. Setting or changing the image restarts running pods once.
 - P2-2b, browser links to pods (spec 13 §10.2; needs gpucloud-api v0.12.0). With
   `HUB_PODS_LISTEN_ADDR` and `HUB_PODS_PUBLIC_URL` (both or neither; the public URL must be
   another origin, e.g. `https://<host>:8444`) the hub runs a pods listener that serves only

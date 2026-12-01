@@ -3,6 +3,7 @@ package desired
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,11 @@ func podGoldenCases(t *testing.T, c Catalog) map[string]struct {
 
 	cases["pods-jupyter"] = tc{pods: Pods{Pods: []Pod{jupyterPod()}, Settings: defaults}} // browser links on
 	cases["pods-jupyter-links-off"] = tc{pods: Pods{Pods: []Pod{jupyterPod()}, Settings: defaults}}
+	// Pod tools on (spec 13 §10.4): with links too for Jupyter.
+	cases["pods-tools-jupyter"] = tc{pods: Pods{Pods: []Pod{jupyterPod()}, Settings: defaults}}
+	mock := fakePod("pod-ffffffffff", fakeAlice, "alice", TemplateMock)
+	mock.Image, mock.Ports = PodMockImage, []api.PodPort{{Port: 8080, Name: "hub-ssh"}} // the user port has the name: ours goes unnamed
+	cases["pods-tools-mock"] = tc{pods: Pods{Pods: []Pod{mock}, Settings: defaults}}
 
 	stopped := fakePod("pod-bbbbbbbbbb", fakeAlice, "alice", TemplatePyTorch)
 	stopped.Desired, stopped.Phase = api.PodDesiredStopped, api.PodStopped
@@ -108,8 +114,11 @@ func TestPodStateGolden(t *testing.T) {
 	for name, tc := range podGoldenCases(t, c) {
 		t.Run(name, func(t *testing.T) {
 			c := c
-			if name == "pods-jupyter" {
+			if name == "pods-jupyter" || name == "pods-tools-jupyter" {
 				c = c.WithPodLinks("https://hub.example.test:8444")
+			}
+			if strings.HasPrefix(name, "pods-tools-") {
+				c = c.WithPodTools("gpucloud-podtools:v0.1.0@sha256:" + strings.Repeat("ab", 32))
 			}
 			st, err := c.State(5, tc.eps, tc.pods)
 			require.NoError(t, err)

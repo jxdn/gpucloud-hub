@@ -57,6 +57,7 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_DATA_DIR` | `./data` | Holds `hub.db` (SQLite). Created with mode 0700 |
 | `HUB_AGENT_IMAGE` | `hub-agent:dev` | Image in the agent install manifest |
 | `HUB_MOCK_IMAGE` | `hub-mockllm:dev` | Image for the `mock` runtime |
+| `HUB_POD_TOOLS_IMAGE` | (unset) | The `gpucloud-podtools` image (spec 13 §10.4), pinned by digest. Set: every GPU pod gets an init container that copies a static SSH server (dropbear) in, and SSH on in-pod port 2222 for `hubctl pod ssh`. Setting, changing or clearing it restarts running pods once. Unset: no SSH |
 | `HUB_ENABLE_MOCK_RUNTIME` | `false` | Offer the `mock` runtime (demos and CI) |
 | `HUB_SHELL_BIN_DIR` | `/opt/hub-shell/bin` | Only directory on the web shell's `PATH` |
 | `HUB_SHELL_MAX_SESSIONS` | `10` | |

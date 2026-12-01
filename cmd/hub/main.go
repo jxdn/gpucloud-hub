@@ -73,7 +73,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	log := newLogger(cfg, stderr)
 
 	catalog, err := desired.NewCatalog(cfg.MockImage)
-	catalog = catalog.WithPodLinks(cfg.PodsPublicURL)
+	catalog = catalog.WithPodLinks(cfg.PodsPublicURL).WithPodTools(cfg.PodToolsImage)
 	if err != nil {
 		return err
 	}

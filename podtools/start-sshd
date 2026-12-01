@@ -1,0 +1,19 @@
+# start-sshd: run by the pod's postStart hook as
+#   /hub/bin/busybox sh /hub/bin/start-sshd || true
+# (spec 13 §10.4). Starts dropbear on port 2222 as the container user, with
+# keys only from /hub/ssh/u/authorized_keys (hubctl pod ssh pushes them). The
+# host key lives in /workspace so it survives restarts; without a writable
+# /workspace it is made per start in /hub/ssh. Never fails the container.
+B=/hub/bin/busybox
+umask 077
+$B mkdir -p /hub/ssh/u 2>/dev/null && $B chmod 700 /hub/ssh/u 2>/dev/null
+key=/workspace/.hub-ssh/host_ed25519
+if ! { $B mkdir -p /workspace/.hub-ssh 2>/dev/null && $B test -w /workspace/.hub-ssh; }; then
+	key=/hub/ssh/host_ed25519
+fi
+if ! $B test -s "$key"; then
+	/hub/bin/dropbearkey -t ed25519 -f "$key" >/dev/null 2>&1 || exit 0
+fi
+# Daemonizes; -s: no passwords; -D: the authorized_keys directory.
+/hub/bin/dropbear -p 2222 -s -D /hub/ssh/u -r "$key" -P /hub/ssh/dropbear.pid >/dev/null 2>&1
+exit 0

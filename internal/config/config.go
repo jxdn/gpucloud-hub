@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata" // billing time zones without the host's zoneinfo (distroless image)
+
+	"github.com/jxdn/gpucloud-api/api"
 )
 
 // Config is the hub's configuration. Build it with Load.
@@ -36,6 +38,7 @@ type Config struct {
 	DataDir           string // HUB_DATA_DIR: holds hub.db
 	AgentImage        string // HUB_AGENT_IMAGE
 	MockImage         string // HUB_MOCK_IMAGE
+	PodToolsImage     string // HUB_POD_TOOLS_IMAGE: "" = no SSH in GPU pods (spec 13 §10.4)
 	EnableMockRuntime bool   // HUB_ENABLE_MOCK_RUNTIME
 
 	ShellBinDir      string        // HUB_SHELL_BIN_DIR
@@ -160,6 +163,7 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 		DataDir:               l.str("HUB_DATA_DIR", DefaultDataDir),
 		AgentImage:            l.str("HUB_AGENT_IMAGE", DefaultAgentImage),
 		MockImage:             l.str("HUB_MOCK_IMAGE", DefaultMockImage),
+		PodToolsImage:         l.str("HUB_POD_TOOLS_IMAGE", ""),
 		EnableMockRuntime:     l.boolean("HUB_ENABLE_MOCK_RUNTIME"),
 		ShellBinDir:           l.str("HUB_SHELL_BIN_DIR", DefaultShellBinDir),
 		ShellMaxSessions:      l.positiveInt("HUB_SHELL_MAX_SESSIONS", DefaultShellMaxSessions),
@@ -209,6 +213,9 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 	l.litellm(&c)
 	l.billing(&c)
 	l.podLinks(&c)
+	if c.PodToolsImage != "" && !api.ValidImageRef(c.PodToolsImage) {
+		l.fail("HUB_POD_TOOLS_IMAGE: %q is not an image reference", c.PodToolsImage)
+	}
 
 	c.AgentCAFile = l.str("HUB_AGENT_CA_FILE", "")
 	if c.AgentCAFile != "" {

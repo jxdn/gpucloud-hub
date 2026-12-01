@@ -1,0 +1,38 @@
+# gpucloud-podtools (spec 13 §10.4): static dropbear, dropbearkey and busybox
+# plus the start-sshd script, copied into every GPU pod by an init container
+# when the hub has HUB_POD_TOOLS_IMAGE. Nothing runs from this image itself.
+#
+# Base images are pinned by tag and multi-arch index digest, and the dropbear
+# source by sha256 (gpucloud-platform ADR 0002). Build with
+# `make image-podtools` (both architectures) or `make image-load-podtools`.
+
+FROM alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS build
+# dropbear 2026.94 (2026-07-23); -D (authorized keys directory) needs >= 2022.83.
+ARG DROPBEAR_VERSION=2026.94
+ADD --checksum=sha256:e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81 \
+	https://matt.ucc.asn.au/dropbear/releases/dropbear-2026.94.tar.bz2 /src/dropbear.tar.bz2
+RUN apk add --no-cache build-base linux-headers busybox-static file
+WORKDIR /src
+# The one local patch: the authorized_keys directory (-D) is the trust root
+# for dropbear's permission walk (see the patch for why).
+COPY podtools/dropbear-keysdir.patch /src/
+RUN tar -xjf dropbear.tar.bz2 && cd dropbear-$DROPBEAR_VERSION && \
+	patch -p1 < /src/dropbear-keysdir.patch && \
+	./configure --enable-static --disable-zlib --disable-lastlog --disable-utmp --disable-utmpx \
+		--disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline >/dev/null && \
+	make -j"$(nproc)" PROGRAMS="dropbear dropbearkey" STATIC=1 >/dev/null && \
+	mkdir -p /out/podtools && \
+	install -m 0755 -s dropbear dropbearkey /out/podtools/ && \
+	install -m 0755 /bin/busybox.static /out/podtools/busybox
+COPY podtools/start-sshd /out/podtools/start-sshd
+RUN chmod 0755 /out/podtools/start-sshd && \
+	for f in dropbear dropbearkey busybox; do \
+		file /out/podtools/$f | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked' || { echo "$f is not static" >&2; exit 1; }; \
+	done
+
+FROM scratch
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="gpucloud-podtools" \
+	org.opencontainers.image.description="Static dropbear and busybox for SSH into GPU pods" \
+	org.opencontainers.image.version="${VERSION}"
+COPY --from=build /out/podtools/ /podtools/
