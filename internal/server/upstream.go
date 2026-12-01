@@ -76,8 +76,15 @@ func (s *Server) ServeUpstream(ctx context.Context, ln net.Listener) error {
 	if s.upstream == nil {
 		return errors.New("the upstream listener needs HUB_LITELLM_URL")
 	}
+	return s.serveAux(ctx, ln, s.upstream)
+}
+
+// serveAux serves an internal listener (upstream, pods) until ctx ends,
+// then shuts it down within shutdownTimeout. No WriteTimeout: proxied
+// streams and WebSockets may run long.
+func (s *Server) serveAux(ctx context.Context, ln net.Listener, h http.Handler) error {
 	srv := &http.Server{
-		Handler:           s.upstream,
+		Handler:           h,
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),

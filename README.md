@@ -64,6 +64,8 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_PODS_ALLOW_CUSTOM_IMAGES` | `false` | Let operators and admins create GPU pods from their own images |
 | `HUB_POD_EXEC_MAX_SESSIONS` | `50` | Open GPU pod terminals at once |
 | `HUB_POD_EXEC_IDLE_TIMEOUT` | `30m` | A GPU pod terminal with no input closes after this |
+| `HUB_PODS_LISTEN_ADDR` | (unset) | The pods listener for browser links (spec 13 §10.2), e.g. `:8082`; the gateway's `:8444` site proxies to it. Set with `HUB_PODS_PUBLIC_URL` or not at all |
+| `HUB_PODS_PUBLIC_URL` | (unset) | The pods origin, e.g. `https://<host>:8444`; must differ from `HUB_PUBLIC_URL`. Unset: browser links are off (`404 links_disabled`) |
 | `HUB_BILLING_CURRENCY` | `USD` | ISO 4217 code shown with prices, costs and statements |
 | `HUB_BILLING_TIMEZONE` | `Asia/Singapore` | IANA time zone of billing months and days; the hub refuses to start on an unknown one |
 | `HUB_BOOTSTRAP_ADMIN_PASSWORD` | empty | Password for the local `admin` created on first start, when no enabled local admin exists. Must meet the password policy (12–128 characters, not the username, not a common password), or the hub refuses to start. Empty: a 20-character password is generated and logged once at WARN, and must be changed at first login. Never changes an existing admin's password |

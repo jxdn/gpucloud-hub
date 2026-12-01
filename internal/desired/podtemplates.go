@@ -64,7 +64,8 @@ func podTemplates() []api.PodTemplate {
 			Description: "JupyterLab with PyTorch on port 8888. Connect with hubctl port-forward.",
 			Image:       JupyterPyTorchImage, MinCUDA: api.CUDAVersion{Major: 12, Minor: 8},
 			DefaultDiskGiB: 50, MinDiskGiB: 20,
-			Ports: []api.PodPort{{Port: 8888, Name: "jupyter"}},
+			// keep: Jupyter gets --ServerApp.base_url when browser links are on.
+			Ports: []api.PodPort{{Port: 8888, Name: "jupyter", PathMode: api.PathKeep}},
 			// The token comes from the JUPYTER_TOKEN env (Jupyter Server reads
 			// it), not from an argument a process listing would show.
 			Args:    []string{"start-notebook.py", "--ServerApp.root_dir=/workspace"},

@@ -40,6 +40,7 @@ const (
 	EventPodExecClosed      = "pod.exec_closed"
 	EventPodAdminAccess     = "pod.admin_access" // an admin who isn't the owner used exec, logs or portforward (D7)
 	EventPodOrphaned        = "pod.orphaned"
+	EventPodLinkOpened      = "pod.link_opened" // the owner got a browser link ticket (spec 13 §10.2)
 )
 
 // Auth event types (doc 10 §14). auth.* events are admin-only in the API.

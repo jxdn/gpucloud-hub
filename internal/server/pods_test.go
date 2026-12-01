@@ -77,7 +77,7 @@ func TestPodCreateAndView(t *testing.T) {
 	require.Equal(t, "14400m", p.CPU)      // ⌊0.9 × 64000 / 8⌋ × 2
 	require.Equal(t, "117964Mi", p.Memory) // ⌊0.9 × 512 GiB / 8⌋ MiB × 2
 	require.Len(t, p.JupyterToken, 32)
-	require.Equal(t, []api.PodPort{{Port: 8888, Name: "jupyter"}}, p.Ports, "the template's ports")
+	require.Equal(t, []api.PodPort{{Port: 8888, Name: "jupyter", PathMode: api.PathKeep}}, p.Ports, "the template's ports")
 	require.Equal(t, api.PodPending, p.Phase)
 	require.Equal(t, store.MsgPodWaitingForAgent, p.Message)
 	rev, err := h.st.DesiredRevision(context.Background(), h.cluster.ID)

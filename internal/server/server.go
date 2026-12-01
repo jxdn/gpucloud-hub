@@ -60,6 +60,10 @@ type Server struct {
 	upstream       http.Handler      // the internal upstream listener (upstream.go)
 	background     sync.WaitGroup    // best-effort LiteLLM work started by requests
 
+	// Browser links (spec 13 §10.2); both nil when HUB_PODS_PUBLIC_URL is unset.
+	links       *podLinks
+	podsHandler http.Handler // the pods listener's router
+
 	// apiVersion is the gpucloud-api version the hub was built with
 	// (version.APIVersion; "" when unknown), compared with each agent's for
 	// the version skew warning (doc 11 §5). Tests set it.
@@ -85,6 +89,10 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 	}
 	s.shells = s.newShellManager()
 	s.podExecs = s.newPodExecManager()
+	if cfg.PodsPublicURL != "" {
+		s.links = newPodLinks(cfg.PodsPublicURL)
+		s.podsHandler = s.newPodsHandler()
+	}
 	if meter != nil {
 		s.meterTransport = newLiteLLMTransport()
 		s.upstream = s.newUpstreamHandler(log)
@@ -165,6 +173,8 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 					r.Get("/pods/{id}/portforward", s.podPortForward)
 					r.Post("/pods/{id}/portforward", s.podPortForward)
 					r.Get("/pods/{id}/events", s.podEvents)
+					// Browser links (spec 13 §10.2): the owner only, admins included.
+					r.With(s.podLinkOwnerOnly).Post("/pods/{id}/links", s.createPodLink)
 				})
 
 				// Billing (spec 13 §10.1): their own; admins everyone's or ?user=.

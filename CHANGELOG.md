@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- P2-2b, browser links to pods (spec 13 §10.2; needs gpucloud-api v0.12.0). With
+  `HUB_PODS_LISTEN_ADDR` and `HUB_PODS_PUBLIC_URL` (both or neither; the public URL must be
+  another origin, e.g. `https://<host>:8444`) the hub runs a pods listener that serves only
+  `/p/<podId>/<port>/...` and `/healthz`. `POST /api/v1/pods/{id}/links {port}` (owner only:
+  403 for a non-owner admin; port declared; Running) returns a 60 s one-time ticket URL and
+  records `pod.link_opened`; links off → `404 links_disabled`. The ticket sets a 12 h
+  `hubpod_<podId>_<port>` cookie (HMAC-SHA256 with a key derived by HKDF from a new
+  `hub_secrets` row, migration 0006) and redirects to the app (Jupyter: `lab?token=`). The
+  proxy goes through the tunnel to the agent's `/svc/hub-u-<owner>/<podId>/<port>/`, strips
+  only hub credentials (session and pod cookies, `Bearer hub_pat_…`, `X-Hub-*`,
+  `Impersonate-*`), sets `X-Forwarded-Host/Proto/Prefix`, drops hub `Set-Cookie`s, rewrites
+  `Location` in strip mode and passes WebSockets. Jupyter pods get `--ServerApp.base_url`,
+  `allow_origin` and `trust_xheaders` when links are on (they restart once).
+
 - P2-1, billing v1 for GPU and disk (spec 13 §10.1; needs gpucloud-api v0.11.0). Migration 0005:
   `billing_prices` (append-only), `pod_disk_intervals` (open while the agent reports the pod's
   PVC, closed when it is gone, on hard delete and on cluster delete; a disconnect or restart

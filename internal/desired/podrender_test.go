@@ -54,7 +54,8 @@ func podGoldenCases(t *testing.T, c Catalog) map[string]struct {
 	cases := map[string]tc{}
 	defaults := api.ClusterPodSettings{MaxDiskGiB: api.DefaultPodMaxDiskGiB}
 
-	cases["pods-jupyter"] = tc{pods: Pods{Pods: []Pod{jupyterPod()}, Settings: defaults}}
+	cases["pods-jupyter"] = tc{pods: Pods{Pods: []Pod{jupyterPod()}, Settings: defaults}} // browser links on
+	cases["pods-jupyter-links-off"] = tc{pods: Pods{Pods: []Pod{jupyterPod()}, Settings: defaults}}
 
 	stopped := fakePod("pod-bbbbbbbbbb", fakeAlice, "alice", TemplatePyTorch)
 	stopped.Desired, stopped.Phase = api.PodDesiredStopped, api.PodStopped
@@ -106,6 +107,10 @@ func TestPodStateGolden(t *testing.T) {
 	c := testCatalog(t)
 	for name, tc := range podGoldenCases(t, c) {
 		t.Run(name, func(t *testing.T) {
+			c := c
+			if name == "pods-jupyter" {
+				c = c.WithPodLinks("https://hub.example.test:8444")
+			}
 			st, err := c.State(5, tc.eps, tc.pods)
 			require.NoError(t, err)
 			checkGolden(t, name+".golden.json", prettyState(t, st))

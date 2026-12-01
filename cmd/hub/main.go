@@ -73,6 +73,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	log := newLogger(cfg, stderr)
 
 	catalog, err := desired.NewCatalog(cfg.MockImage)
+	catalog = catalog.WithPodLinks(cfg.PodsPublicURL)
 	if err != nil {
 		return err
 	}
@@ -135,11 +136,20 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
 	}
-	var upstreamLn net.Listener
+	var upstreamLn, podsLn net.Listener
 	if meter != nil {
 		if upstreamLn, err = net.Listen("tcp", cfg.UpstreamAddr); err != nil {
 			_ = ln.Close()
 			return fmt.Errorf("listen on %s (HUB_UPSTREAM_ADDR): %w", cfg.UpstreamAddr, err)
+		}
+	}
+	if cfg.PodsPublicURL != "" {
+		if podsLn, err = net.Listen("tcp", cfg.PodsListenAddr); err != nil {
+			_ = ln.Close()
+			if upstreamLn != nil {
+				_ = upstreamLn.Close()
+			}
+			return fmt.Errorf("listen on %s (HUB_PODS_LISTEN_ADDR): %w", cfg.PodsListenAddr, err)
 		}
 	}
 
@@ -161,6 +171,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			slog.String("upstream_listen", upstreamLn.Addr().String()),
 			slog.String("upstream_url", cfg.UpstreamURL))
 	}
+	if podsLn != nil {
+		log.Info("browser links on: the pods listener serves /p/ only",
+			slog.String("pods_listen", podsLn.Addr().String()), slog.String("pods_public_url", cfg.PodsPublicURL))
+	}
 	if cfg.AllowInsecureHTTP {
 		log.Warn("HUB_ALLOW_INSECURE_HTTP is on: plain http:// URLs are allowed. Use this in tests only")
 	}
@@ -181,10 +195,22 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	} else {
 		upstreamErr <- nil
 	}
+	podsErr := make(chan error, 1)
+	if podsLn != nil {
+		go func() {
+			podsErr <- srv.ServePods(ctx, podsLn)
+			cancel()
+		}()
+	} else {
+		podsErr <- nil
+	}
 	err = srv.Serve(ctx, ln)
 	cancel()
 	if uerr := <-upstreamErr; err == nil && uerr != nil {
 		err = fmt.Errorf("upstream listener: %w", uerr)
+	}
+	if perr := <-podsErr; err == nil && perr != nil {
+		err = fmt.Errorf("pods listener: %w", perr)
 	}
 	if err != nil {
 		return err

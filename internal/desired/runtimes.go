@@ -55,6 +55,15 @@ type runtimeVolume struct {
 type Catalog struct {
 	defs []runtimeDef      // in display order: vllm, llamacpp, mock
 	pods []api.PodTemplate // GPU pod templates (podtemplates.go), in display order
+
+	podsPublicURL string // HUB_PODS_PUBLIC_URL; "" = browser links off (spec 13 §10.2)
+}
+
+// WithPodLinks returns the catalog rendering Jupyter pods for browser links
+// on the pods origin publicURL (HUB_PODS_PUBLIC_URL; "" = off).
+func (c Catalog) WithPodLinks(publicURL string) Catalog {
+	c.podsPublicURL = publicURL
+	return c
 }
 
 // NewCatalog returns the catalog. mockImage is HUB_MOCK_IMAGE and must not be empty.

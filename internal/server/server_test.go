@@ -70,6 +70,7 @@ func newTestHub(t *testing.T, opts ...func(*config.Config)) *testHub {
 	}
 	catalog, err := desired.NewCatalog(cfg.MockImage)
 	require.NoError(t, err)
+	catalog = catalog.WithPodLinks(cfg.PodsPublicURL)
 	notifier := desired.NewNotifier()
 	st, err := store.Open(context.Background(), cfg.DataDir, store.WithChangeNotifier(notifier.Notify))
 	require.NoError(t, err)

@@ -179,7 +179,7 @@
           "hub.local/pod-id": "pod-aaaaaaaaaa"
         },
         "annotations": {
-          "hub.local/spec-hash": "4bce49d0dd2619e86e8ebfdd852714b03be603653db413b5ca5b08bed01cce38"
+          "hub.local/spec-hash": "7a44791ec1a654557d2cee501ecaf8a7515aaf4bf6740a9f0321331207ffc1dc"
         }
       },
       "spec": {
@@ -224,7 +224,10 @@
                 "imagePullPolicy": "IfNotPresent",
                 "args": [
                   "start-notebook.py",
-                  "--ServerApp.root_dir=/workspace"
+                  "--ServerApp.root_dir=/workspace",
+                  "--ServerApp.base_url=/p/pod-aaaaaaaaaa/8888/",
+                  "--ServerApp.allow_origin=https://hub.example.test:8444",
+                  "--ServerApp.trust_xheaders=True"
                 ],
                 "env": [
                   {

@@ -120,6 +120,8 @@ func TestAllSet(t *testing.T) {
 		"HUB_POD_EXEC_IDLE_TIMEOUT":    "10m",
 		"HUB_BILLING_CURRENCY":         "SGD",
 		"HUB_BILLING_TIMEZONE":         "UTC",
+		"HUB_PODS_LISTEN_ADDR":         ":8082",
+		"HUB_PODS_PUBLIC_URL":          "https://10-0-0-5.sslip.io:8444/",
 		"LOG_LEVEL":                    "DEBUG",
 		"LOG_FORMAT":                   "text",
 	}), false)
@@ -137,6 +139,8 @@ func TestAllSet(t *testing.T) {
 	require.Equal(t, 7, c.PodExecMaxSessions)
 	require.Equal(t, 10*time.Minute, c.PodExecIdleTimeout)
 	require.Equal(t, "SGD", c.BillingCurrency)
+	require.Equal(t, ":8082", c.PodsListenAddr)
+	require.Equal(t, "https://10-0-0-5.sslip.io:8444", c.PodsPublicURL)
 	require.Equal(t, time.UTC.String(), c.BillingLocation.String())
 	require.Equal(t, slog.LevelDebug, c.LogLevel)
 	require.Equal(t, LogFormatText, c.LogFormat)
@@ -315,6 +319,11 @@ func TestInvalidValues(t *testing.T) {
 		"int text":                {map[string]string{"HUB_SHELL_MAX_SESSIONS": "ten"}, []string{"HUB_SHELL_MAX_SESSIONS"}},
 		"pod exec sessions zero":  {map[string]string{"HUB_POD_EXEC_MAX_SESSIONS": "0"}, []string{"HUB_POD_EXEC_MAX_SESSIONS"}},
 		"pod exec idle bad":       {map[string]string{"HUB_POD_EXEC_IDLE_TIMEOUT": "soon"}, []string{"HUB_POD_EXEC_IDLE_TIMEOUT"}},
+		"pods url only":           {map[string]string{"HUB_PODS_PUBLIC_URL": "https://hub:8444"}, []string{"HUB_PODS_LISTEN_ADDR and HUB_PODS_PUBLIC_URL"}},
+		"pods addr only":          {map[string]string{"HUB_PODS_LISTEN_ADDR": ":8082"}, []string{"HUB_PODS_LISTEN_ADDR and HUB_PODS_PUBLIC_URL"}},
+		"pods same origin":        {map[string]string{"HUB_PUBLIC_URL": "https://hub", "HUB_PODS_LISTEN_ADDR": ":8082", "HUB_PODS_PUBLIC_URL": "https://HUB:443"}, []string{"HUB_PODS_PUBLIC_URL"}},
+		"pods http":               {map[string]string{"HUB_PODS_LISTEN_ADDR": ":8082", "HUB_PODS_PUBLIC_URL": "http://hub:8444"}, []string{"HUB_PODS_PUBLIC_URL"}},
+		"pods addr clash":         {map[string]string{"HUB_LISTEN_ADDR": "127.0.0.1:8080", "HUB_PODS_LISTEN_ADDR": "127.0.0.1:8080", "HUB_PODS_PUBLIC_URL": "https://hub:8444"}, []string{"HUB_PODS_LISTEN_ADDR"}},
 		"billing currency":        {map[string]string{"HUB_BILLING_CURRENCY": "usd"}, []string{"HUB_BILLING_CURRENCY"}},
 		"billing time zone":       {map[string]string{"HUB_BILLING_TIMEZONE": "Mars/Olympus"}, []string{"HUB_BILLING_TIMEZONE"}},
 		"billing time zone local": {map[string]string{"HUB_BILLING_TIMEZONE": "Local"}, []string{"HUB_BILLING_TIMEZONE"}},

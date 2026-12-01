@@ -105,6 +105,7 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/pods/{id}/portforward", ownPods},
 	{http.MethodPost, "/api/v1/pods/{id}/portforward", ownPods},
 	{http.MethodGet, "/api/v1/pods/{id}/events", ownPods},
+	{http.MethodPost, "/api/v1/pods/{id}/links", ownPods},         // owner only: 403 for a non-owner admin
 	{http.MethodGet, "/api/v1/billing/usage", ownPods},            // own below admin: 403 for another ?user=
 	{http.MethodGet, "/api/v1/billing/usage/export.csv", ownPods}, // the same
 	{http.MethodGet, "/api/v1/billing/statements", ownPods},       // the same

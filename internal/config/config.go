@@ -47,6 +47,10 @@ type Config struct {
 	PodExecMaxSessions    int           // HUB_POD_EXEC_MAX_SESSIONS
 	PodExecIdleTimeout    time.Duration // HUB_POD_EXEC_IDLE_TIMEOUT
 
+	// Browser links to pods (spec 13 §10.2): both set or neither; off when unset.
+	PodsListenAddr string // HUB_PODS_LISTEN_ADDR: the pods listener, behind the gateway's :8444 site
+	PodsPublicURL  string // HUB_PODS_PUBLIC_URL: https://<host>:8444, another origin than HUB_PUBLIC_URL
+
 	// Billing (spec 13 §10.1).
 	BillingCurrency string         // HUB_BILLING_CURRENCY: ISO 4217 code shown with amounts
 	BillingTimeZone string         // HUB_BILLING_TIMEZONE: IANA name; month and day boundaries
@@ -204,6 +208,7 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 
 	l.litellm(&c)
 	l.billing(&c)
+	l.podLinks(&c)
 
 	c.AgentCAFile = l.str("HUB_AGENT_CA_FILE", "")
 	if c.AgentCAFile != "" {
@@ -214,6 +219,49 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 		return Config{}, &Error{Problems: l.problems}
 	}
 	return c, nil
+}
+
+// podLinks reads the pods origin settings (spec 13 §10.2). The pods origin
+// must differ from the hub's: the hub's exact Origin check is what keeps pod
+// pages from calling the API with the owner's session.
+func (l *loader) podLinks(c *Config) {
+	c.PodsListenAddr = l.str("HUB_PODS_LISTEN_ADDR", "")
+	raw := l.str("HUB_PODS_PUBLIC_URL", "")
+	if (c.PodsListenAddr == "") != (raw == "") {
+		l.fail("HUB_PODS_LISTEN_ADDR and HUB_PODS_PUBLIC_URL: set both (browser links on) or neither (off)")
+		return
+	}
+	if raw == "" {
+		return
+	}
+	c.PodsPublicURL = l.externalURL("HUB_PODS_PUBLIC_URL", raw, c.AllowInsecureHTTP)
+	if originOf(c.PodsPublicURL) == originOf(c.PublicURL) {
+		l.fail("HUB_PODS_PUBLIC_URL: %q must be another origin than HUB_PUBLIC_URL (another port or host, e.g. https://<host>:8444)", raw)
+	}
+	_, port, err := net.SplitHostPort(c.PodsListenAddr)
+	switch {
+	case err != nil || port == "":
+		l.fail("HUB_PODS_LISTEN_ADDR: %q must be host:port or :port", c.PodsListenAddr)
+	case c.PodsListenAddr == c.ListenAddr || (c.LiteLLMURL != "" && c.PodsListenAddr == c.UpstreamAddr):
+		l.fail("HUB_PODS_LISTEN_ADDR: %q is already used by HUB_LISTEN_ADDR or HUB_UPSTREAM_ADDR", c.PodsListenAddr)
+	}
+}
+
+// originOf is scheme://host[:port], lower-cased, without a default port.
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return strings.ToLower(u.Scheme) + "://" + host
 }
 
 // billing reads the currency and time zone of statements (spec 13 §10.1).

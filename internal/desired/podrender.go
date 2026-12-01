@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -236,7 +237,7 @@ func (c Catalog) renderPod(p Pod, settings api.ClusterPodSettings) ([]keyedObjec
 				Image:           p.Image,
 				ImagePullPolicy: "IfNotPresent",
 				Command:         p.Command,
-				Args:            p.Args,
+				Args:            c.podArgs(tpl, p),
 				Env:             podEnv(tpl, p, settings),
 				Ports:           ports,
 				Resources: resources{
@@ -307,6 +308,20 @@ func (c Catalog) renderPod(p Pod, settings api.ClusterPodSettings) ([]keyedObjec
 		}
 	}
 	return out, nil
+}
+
+// podArgs is the pod's args plus, for Jupyter with browser links on, the
+// base path, the pods origin (the kernel WebSocket's Origin) and trust in
+// the hub's X-Forwarded-* headers (spec 13 §10.2 item 5). Changing
+// HUB_PODS_PUBLIC_URL restarts Jupyter pods once.
+func (c Catalog) podArgs(tpl api.PodTemplate, p Pod) []string {
+	if !tpl.Jupyter || c.podsPublicURL == "" {
+		return p.Args
+	}
+	return append(slices.Clone(p.Args),
+		"--ServerApp.base_url=/p/"+p.ID+"/8888/",
+		"--ServerApp.allow_origin="+c.podsPublicURL,
+		"--ServerApp.trust_xheaders=True")
 }
 
 // PodPVCName is the name of a pod's disk: <podId>-data.
