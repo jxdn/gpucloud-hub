@@ -212,3 +212,13 @@ func TestPodCostMicros(t *testing.T) {
 	require.Len(t, list, 1)
 	require.InDelta(t, 2_000_000, list[0].CostMicros, 20_000)
 }
+
+// With no price set, "current" is [] (not null): the portal reads it as a list.
+func TestBillingPricesEmptyIsList(t *testing.T) {
+	h := newPodHub(t)
+	resp := h.as(t, "viewer", http.MethodGet, "/api/v1/billing/prices", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"current":[]`)
+}

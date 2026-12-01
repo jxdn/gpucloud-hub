@@ -63,6 +63,9 @@ func (s *Server) writePrices(w http.ResponseWriter, r *http.Request, history boo
 	}
 	resp := api.BillingPricesResponse{Currency: s.cfg.BillingCurrency}
 	resp.Current, resp.Upcoming = billing.CurrentPrices(prices, time.Now())
+	if resp.Current == nil {
+		resp.Current = []api.BillingPrice{} // "current" is a required list: [] when no price is set yet
+	}
 	if history {
 		resp.History = prices
 	}
