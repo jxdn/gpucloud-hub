@@ -30,6 +30,8 @@ func env(kv map[string]string) func(string) string {
 func TestDefaults(t *testing.T) {
 	c, err := Load(env(nil), false)
 	require.NoError(t, err)
+	require.Equal(t, "Asia/Singapore", c.BillingLocation.String())
+	c.BillingLocation = nil
 	require.Equal(t, Config{
 		ListenAddr:       "127.0.0.1:8080",
 		PublicURL:        "https://localhost:8443",
@@ -44,6 +46,8 @@ func TestDefaults(t *testing.T) {
 
 		PodExecMaxSessions: 50,
 		PodExecIdleTimeout: 30 * time.Minute,
+		BillingCurrency:    "USD",
+		BillingTimeZone:    "Asia/Singapore",
 		LogLevel:           slog.LevelInfo,
 		LogFormat:          LogFormatJSON,
 
@@ -114,6 +118,8 @@ func TestAllSet(t *testing.T) {
 		"HUB_PODS_ALLOW_CUSTOM_IMAGES": "true",
 		"HUB_POD_EXEC_MAX_SESSIONS":    "7",
 		"HUB_POD_EXEC_IDLE_TIMEOUT":    "10m",
+		"HUB_BILLING_CURRENCY":         "SGD",
+		"HUB_BILLING_TIMEZONE":         "UTC",
 		"LOG_LEVEL":                    "DEBUG",
 		"LOG_FORMAT":                   "text",
 	}), false)
@@ -130,6 +136,8 @@ func TestAllSet(t *testing.T) {
 	require.True(t, c.PodsAllowCustomImages)
 	require.Equal(t, 7, c.PodExecMaxSessions)
 	require.Equal(t, 10*time.Minute, c.PodExecIdleTimeout)
+	require.Equal(t, "SGD", c.BillingCurrency)
+	require.Equal(t, time.UTC.String(), c.BillingLocation.String())
 	require.Equal(t, slog.LevelDebug, c.LogLevel)
 	require.Equal(t, LogFormatText, c.LogFormat)
 }
@@ -307,6 +315,9 @@ func TestInvalidValues(t *testing.T) {
 		"int text":                {map[string]string{"HUB_SHELL_MAX_SESSIONS": "ten"}, []string{"HUB_SHELL_MAX_SESSIONS"}},
 		"pod exec sessions zero":  {map[string]string{"HUB_POD_EXEC_MAX_SESSIONS": "0"}, []string{"HUB_POD_EXEC_MAX_SESSIONS"}},
 		"pod exec idle bad":       {map[string]string{"HUB_POD_EXEC_IDLE_TIMEOUT": "soon"}, []string{"HUB_POD_EXEC_IDLE_TIMEOUT"}},
+		"billing currency":        {map[string]string{"HUB_BILLING_CURRENCY": "usd"}, []string{"HUB_BILLING_CURRENCY"}},
+		"billing time zone":       {map[string]string{"HUB_BILLING_TIMEZONE": "Mars/Olympus"}, []string{"HUB_BILLING_TIMEZONE"}},
+		"billing time zone local": {map[string]string{"HUB_BILLING_TIMEZONE": "Local"}, []string{"HUB_BILLING_TIMEZONE"}},
 		"duration":                {map[string]string{"HUB_SHELL_IDLE_TIMEOUT": "30"}, []string{"HUB_SHELL_IDLE_TIMEOUT"}},
 		"duration negative":       {map[string]string{"HUB_SHELL_IDLE_TIMEOUT": "-1m"}, []string{"HUB_SHELL_IDLE_TIMEOUT"}},
 		"log level":               {map[string]string{"LOG_LEVEL": "verbose"}, []string{"LOG_LEVEL"}},

@@ -93,6 +93,10 @@ func (o ops) DeleteCluster(ctx context.Context, id string) error {
 			WHERE cluster_id = ? AND ended_at IS NULL`, formatTime(tx.now()), id); err != nil {
 			return fmt.Errorf("store: close intervals of cluster %s: %w", id, err)
 		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE pod_disk_intervals SET ended_at = max(?, started_at)
+			WHERE cluster_id = ? AND ended_at IS NULL`, formatTime(tx.now()), id); err != nil {
+			return fmt.Errorf("store: close disk intervals of cluster %s: %w", id, err)
+		}
 		res, err := tx.db.ExecContext(ctx, `DELETE FROM clusters WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("store: delete cluster %s: %w", id, err)

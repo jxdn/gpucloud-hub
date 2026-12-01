@@ -25,6 +25,8 @@ import (
 //     intervals whose UID was replaced, whose pod is Stopped, or whose pod is
 //     neither reported nor present, at the report time. All times are
 //     clamped to [the pod's created_at, now].
+//     The disk ledger (spec 13 §10.1) opens an interval for each present pod
+//     without one and closes those of pods no longer present.
 //  4. Once applied, drop the ops the report confirms: a PVC tombstone when
 //     its pod ID is no longer present, a namespace tombstone when the
 //     namespace is no longer present, a restart when the pod's reported UID
@@ -75,6 +77,9 @@ func (in ingest) pods(applied bool) error {
 	}
 
 	if err := in.ledger(byID, reported, present); err != nil {
+		return err
+	}
+	if err := in.diskLedger(rows, present); err != nil {
 		return err
 	}
 	if !applied {
@@ -157,7 +162,7 @@ func (in ingest) ledger(byID map[string]store.Pod, reported map[string]api.PodSt
 		clamp := func(t time.Time) time.Time { return clampTime(t, p.CreatedAt, now) }
 		iv := store.PodInterval{
 			PodID: id, PodUID: ps.UID, OwnerID: p.OwnerID, ClusterID: in.r.ClusterID, Node: ps.Node, GPUs: p.GPUs,
-			ScheduledAt: clamp(*ps.ScheduledAt),
+			ScheduledAt: clamp(*ps.ScheduledAt), Model: p.Model, PodName: p.Name,
 		}
 		if _, err := in.tx.OpenPodInterval(in.ctx, iv); err != nil {
 			return err
@@ -187,6 +192,37 @@ func (in ingest) ledger(byID map[string]store.Pod, reported map[string]api.PodSt
 			ok && ps.Phase == api.PodStopped, // no Kubernetes pod any more
 			!ok && !present[iv.PodID]:        // nothing of it left in the cluster
 			if err := in.tx.ClosePodInterval(in.ctx, iv.PodID, iv.PodUID, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// diskLedger keeps the disk ledger (spec 13 §10.1): a pod whose ID is
+// present (its PVC exists, even with no StatefulSet) and has no open disk
+// interval gets one, from now, at its requested size; an open interval of
+// this cluster whose pod is no longer present closes now. Running or
+// stopped makes no difference, and a disconnect changes nothing.
+func (in ingest) diskLedger(rows []store.Pod, present map[string]bool) error {
+	now := in.tx.Now()
+	for _, p := range rows {
+		if !present[p.ID] {
+			continue
+		}
+		if _, err := in.tx.OpenPodDiskInterval(in.ctx, store.DiskInterval{
+			PodID: p.ID, PodName: p.Name, OwnerID: p.OwnerID, ClusterID: in.r.ClusterID, SizeGiB: p.DiskGiB, StartedAt: now,
+		}); err != nil {
+			return err
+		}
+	}
+	open, err := in.tx.ListDiskIntervals(in.ctx, store.LedgerFilter{ClusterID: in.r.ClusterID, OpenOnly: true})
+	if err != nil {
+		return err
+	}
+	for _, iv := range open {
+		if !present[iv.PodID] {
+			if err := in.tx.ClosePodDiskInterval(in.ctx, iv.PodID, now); err != nil {
 				return err
 			}
 		}

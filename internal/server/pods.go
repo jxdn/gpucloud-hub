@@ -175,7 +175,9 @@ func (s *Server) listPodOffers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pods.Offers(cs, waiting, q))
+	offers := pods.Offers(cs, waiting, q)
+	s.offerPrices(r.Context(), offers)
+	writeJSON(w, http.StatusOK, offers)
 }
 
 // newJupyterToken returns 16 random bytes as 32 lowercase hex characters.
@@ -319,13 +321,16 @@ func (s *Server) listPods(w http.ResponseWriter, r *http.Request) {
 	for i, p := range list {
 		out[i] = p.Pod
 	}
+	s.podCosts(r.Context(), out)
 	writeJSON(w, http.StatusOK, out)
 }
 
 // getPod handles GET /api/v1/pods/{id}. Every caller who gets here owns the
 // pod or is an admin, so the Jupyter token is included.
 func (s *Server) getPod(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, podFrom(r.Context()).pod.Pod)
+	out := []api.Pod{podFrom(r.Context()).pod.Pod}
+	s.podCosts(r.Context(), out)
+	writeJSON(w, http.StatusOK, out[0])
 }
 
 // stopPod and startPod handle POST /api/v1/pods/{id}/stop and /start:

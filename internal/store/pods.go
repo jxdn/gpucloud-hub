@@ -120,7 +120,9 @@ type PodInterval struct {
 	GPUs        int
 	ScheduledAt time.Time
 	RunningAt   *time.Time
-	EndedAt     *time.Time // nil = open
+	EndedAt     *time.Time   // nil = open
+	Model       api.GPUModel // for the GPU price (spec 13 §10.1)
+	PodName     string       // the pod's name when the interval opened
 }
 
 // PodInventory is a cluster's latest pod inventory (spec 13 §4.1).
@@ -467,7 +469,7 @@ func (o ops) HardDeletePod(ctx context.Context, id string) error {
 			formatTime(tx.now()), id); err != nil {
 			return fmt.Errorf("store: close intervals of pod %s: %w", id, err)
 		}
-		return nil
+		return tx.ClosePodDiskInterval(ctx, id, tx.now())
 	})
 }
 
@@ -554,10 +556,10 @@ func (t *Tx) BumpDesiredRevision(ctx context.Context, clusterID string) error {
 // exists, and reports whether it inserted.
 func (o ops) OpenPodInterval(ctx context.Context, iv PodInterval) (bool, error) {
 	res, err := o.db.ExecContext(ctx, `INSERT OR IGNORE INTO pod_gpu_intervals
-		(pod_id, pod_uid, owner_id, cluster_id, node, gpus, scheduled_at, running_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(pod_id, pod_uid, owner_id, cluster_id, node, gpus, scheduled_at, running_at, ended_at, model, pod_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		iv.PodID, iv.PodUID, iv.OwnerID, iv.ClusterID, iv.Node, iv.GPUs, formatTime(iv.ScheduledAt),
-		optionalTime(iv.RunningAt), optionalTime(iv.EndedAt))
+		optionalTime(iv.RunningAt), optionalTime(iv.EndedAt), iv.Model, iv.PodName)
 	if err != nil {
 		return false, fmt.Errorf("store: open interval %s/%s: %w", iv.PodID, iv.PodUID, err)
 	}
@@ -591,7 +593,7 @@ func (o ops) ClosePodInterval(ctx context.Context, podID, uid string, at time.Ti
 // then only open ones if openOnly) or of one pod (podID set), sorted by pod
 // and scheduled time.
 func (o ops) ListPodIntervals(ctx context.Context, clusterID, podID string, openOnly bool) ([]PodInterval, error) {
-	q := `SELECT pod_id, pod_uid, owner_id, cluster_id, node, gpus, scheduled_at, running_at, ended_at
+	q := `SELECT pod_id, pod_uid, owner_id, cluster_id, node, gpus, scheduled_at, running_at, ended_at, model, pod_name
 		FROM pod_gpu_intervals WHERE 1 = 1`
 	var args []any
 	if clusterID != "" {
@@ -619,7 +621,7 @@ func (o ops) ListPodIntervals(ctx context.Context, clusterID, podID string, open
 			running, end sql.NullString
 		)
 		if err := rows.Scan(&iv.PodID, &iv.PodUID, &iv.OwnerID, &iv.ClusterID, &iv.Node, &iv.GPUs,
-			&sched, &running, &end); err != nil {
+			&sched, &running, &end, &iv.Model, &iv.PodName); err != nil {
 			return nil, err
 		}
 		if iv.ScheduledAt, err = parseTime(sched); err != nil {

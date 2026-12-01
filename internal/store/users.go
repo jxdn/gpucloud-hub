@@ -42,7 +42,7 @@ type NewUser struct {
 }
 
 const userCols = `id, provider_id, external_id, username, email, display_name, role, password_hash,
-	must_change_password, disabled, last_login_at, last_synced_at, created_at, updated_at`
+	must_change_password, disabled, last_login_at, last_synced_at, created_at, updated_at, billing_code`
 
 // CreateUser inserts a user. A duplicate (provider, username) or
 // (provider, external ID) returns ErrConflict.
@@ -116,6 +116,11 @@ func (o ops) CountEnabledLocalAdmins(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("store: count local admins: %w", err)
 	}
 	return n, nil
+}
+
+// SetUserBillingCode sets a user's billing code ("" clears it; spec 13 §10.1).
+func (o ops) SetUserBillingCode(ctx context.Context, id, code string) error {
+	return o.updateUser(ctx, id, `billing_code = ?`, code)
 }
 
 // SetUserRole changes a user's role. In the same transaction, a role that
@@ -235,7 +240,7 @@ func scanUser(r rowScanner) (User, error) {
 		mustChange, disabled  bool
 	)
 	err := r.Scan(&u.ID, &u.ProviderID, &u.ExternalID, &u.Username, &u.Email, &u.DisplayName, &role,
-		&passwordHash, &mustChange, &disabled, &lastLogin, &lastSynced, &createdAt, &updatedAt)
+		&passwordHash, &mustChange, &disabled, &lastLogin, &lastSynced, &createdAt, &updatedAt, &u.BillingCode)
 	if err != nil {
 		return User{}, err
 	}

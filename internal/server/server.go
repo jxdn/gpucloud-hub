@@ -166,7 +166,17 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 					r.Post("/pods/{id}/portforward", s.podPortForward)
 					r.Get("/pods/{id}/events", s.podEvents)
 				})
+
+				// Billing (spec 13 §10.1): their own; admins everyone's or ?user=.
+				r.With(s.billingScope).Get("/billing/usage", s.listBillingUsage)
+				r.With(s.billingScope).Get("/billing/usage/export.csv", s.exportBillingUsage)
+				r.With(s.billingScope).Get("/billing/statements", s.getStatement)
 			})
+
+			// Prices: everyone sees those in effect and announced (offers show
+			// them); admins also the history.
+			r.Method(http.MethodGet, "/billing/prices",
+				byAction(auth.ActionAdmin, http.HandlerFunc(s.listPricesAdmin), auth.ActionSelf, http.HandlerFunc(s.listPrices)))
 
 			// Endpoints in full to those who may see the infrastructure; to
 			// users, who may only call them, the summary (doc 10 §2).
@@ -201,6 +211,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Delete("/clusters/{id}", s.deleteCluster)
 				r.Get("/clusters/{id}/pod-settings", s.getPodSettings)
 				r.Put("/clusters/{id}/pod-settings", s.putPodSettings)
+				r.Post("/billing/prices", s.setPrice)
 
 				r.Get("/admin/tokens", s.listAllTokens)
 				r.Get("/users", s.listUsers)

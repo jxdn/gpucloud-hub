@@ -105,6 +105,10 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/pods/{id}/portforward", ownPods},
 	{http.MethodPost, "/api/v1/pods/{id}/portforward", ownPods},
 	{http.MethodGet, "/api/v1/pods/{id}/events", ownPods},
+	{http.MethodGet, "/api/v1/billing/usage", ownPods},            // own below admin: 403 for another ?user=
+	{http.MethodGet, "/api/v1/billing/usage/export.csv", ownPods}, // the same
+	{http.MethodGet, "/api/v1/billing/statements", ownPods},       // the same
+	{http.MethodGet, "/api/v1/billing/prices", self},              // history for admins only
 
 	{http.MethodPost, "/api/v1/inference", deploy},
 	{http.MethodDelete, "/api/v1/inference/{id}", deploy},
@@ -113,6 +117,7 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodDelete, "/api/v1/clusters/{id}", admin},
 	{http.MethodGet, "/api/v1/clusters/{id}/pod-settings", admin},
 	{http.MethodPut, "/api/v1/clusters/{id}/pod-settings", admin},
+	{http.MethodPost, "/api/v1/billing/prices", admin},
 	{http.MethodGet, "/api/v1/clusters/{id}/shell", admin}, // WebSocket; plus the Origin check for cookies
 	{http.MethodGet, "/api/v1/admin/tokens", admin},
 	{http.MethodGet, "/api/v1/users", admin},

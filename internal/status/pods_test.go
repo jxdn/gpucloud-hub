@@ -276,3 +276,94 @@ func TestIngestWithoutPodsSupportedChangesNoPods(t *testing.T) {
 	require.Equal(t, ivsBefore, f.intervals(), "open intervals stay open")
 	require.Equal(t, revBefore, f.get(f.c.ID).DesiredRevision)
 }
+
+func (f *podFixture) diskIntervals(podID string) []store.DiskInterval {
+	f.t.Helper()
+	ivs, err := f.st.ListDiskIntervals(f.ctx, store.LedgerFilter{PodIDs: []string{podID}})
+	require.NoError(f.t, err)
+	return ivs
+}
+
+// The disk ledger (spec 13 §10.1): open while the PVC exists, whatever the
+// pod's phase; a disconnect or a hub restart changes nothing; it closes when
+// the PVC is gone, on hard delete and on cluster delete.
+func TestIngestDiskLedger(t *testing.T) {
+	f := newPodFixture(t)
+	t0 := f.clock.Now()
+	f.report([]api.PodStatus{{ID: f.pod.ID, Phase: api.PodRunning, UID: "u1", ScheduledAt: tp(t0)}}, []string{f.pod.ID})
+	ivs := f.diskIntervals(f.pod.ID)
+	require.Len(t, ivs, 1)
+	require.Equal(t, t0, ivs[0].StartedAt)
+	require.Equal(t, 20, ivs[0].SizeGiB)
+	require.Equal(t, "a", ivs[0].PodName)
+	require.Equal(t, f.owner.ID, ivs[0].OwnerID)
+	require.Nil(t, ivs[0].EndedAt)
+
+	// Stopped: the GPU interval closes, the disk keeps costing.
+	f.clock.advance(time.Minute)
+	f.report([]api.PodStatus{{ID: f.pod.ID, Phase: api.PodStopped}}, []string{f.pod.ID})
+	require.NotNil(t, f.intervals()[0].EndedAt)
+	require.Len(t, f.diskIntervals(f.pod.ID), 1)
+	require.Nil(t, f.diskIntervals(f.pod.ID)[0].EndedAt)
+
+	// Agent disconnect, then a hub restart: both ledgers stay as they were.
+	require.NoError(t, f.st.SetClusterStatus(f.ctx, f.c.ID, api.ClusterDisconnected))
+	f.clock.advance(time.Hour)
+	f.reopen()
+	require.Nil(t, f.diskIntervals(f.pod.ID)[0].EndedAt)
+	// A report without podsSupported (an older agent) doesn't touch it either.
+	_, err := Ingest(f.ctx, f.st, Report{ClusterID: f.c.ID, IP: testIP, Status: api.AgentStatus{
+		AppliedRevision: f.get(f.c.ID).DesiredRevision, Endpoints: []api.EndpointStatus{}, PresentEndpointIDs: []string{}}})
+	require.NoError(t, err)
+	require.Nil(t, f.diskIntervals(f.pod.ID)[0].EndedAt)
+	f.report([]api.PodStatus{{ID: f.pod.ID, Phase: api.PodStopped}}, []string{f.pod.ID})
+	require.Len(t, f.diskIntervals(f.pod.ID), 1, "the next report continues the same interval")
+
+	// Destroy: open while the PVC is still present, closed once it's gone.
+	_, _, _, err = f.st.DestroyPod(f.ctx, f.pod.ID)
+	require.NoError(t, err)
+	f.clock.advance(time.Minute)
+	f.report(nil, []string{f.pod.ID})
+	require.Nil(t, f.diskIntervals(f.pod.ID)[0].EndedAt)
+	f.clock.advance(time.Minute)
+	gone := f.clock.Now()
+	f.report(nil, nil)
+	ivs = f.diskIntervals(f.pod.ID)
+	require.Len(t, ivs, 1)
+	require.Equal(t, gone, *ivs[0].EndedAt)
+
+	// Another pod's PVC vanishing (no destroy) closes it too.
+	b := f.newPod("pod-bbbbbbbbbb", "b")
+	f.report(nil, []string{b.ID})
+	require.Nil(t, f.diskIntervals(b.ID)[0].EndedAt)
+	f.clock.advance(time.Minute)
+	f.report(nil, nil)
+	require.Equal(t, f.clock.Now(), *f.diskIntervals(b.ID)[0].EndedAt)
+}
+
+func TestDiskLedgerHardAndClusterDelete(t *testing.T) {
+	f := newPodFixture(t)
+	b := f.newPod("pod-bbbbbbbbbb", "b")
+	now := f.clock.Now()
+	f.report([]api.PodStatus{{ID: f.pod.ID, Phase: api.PodRunning, UID: "u1", ScheduledAt: tp(now)},
+		{ID: b.ID, Phase: api.PodRunning, UID: "v1", ScheduledAt: tp(now)}}, []string{f.pod.ID, b.ID})
+
+	// Hard delete closes the disk, whatever the agent last reported.
+	f.clock.advance(time.Minute)
+	_, _, hard, err := f.st.DestroyPod(f.ctx, f.pod.ID)
+	require.NoError(t, err)
+	if !hard {
+		require.NoError(t, f.st.HardDeletePod(f.ctx, f.pod.ID))
+	}
+	require.Equal(t, f.clock.Now(), *f.diskIntervals(f.pod.ID)[0].EndedAt)
+
+	// Cluster delete closes both ledgers of what's left.
+	f.clock.advance(time.Minute)
+	require.NoError(t, f.st.DeleteCluster(f.ctx, f.c.ID))
+	require.Equal(t, f.clock.Now(), *f.diskIntervals(b.ID)[0].EndedAt)
+	var gpu []store.PodInterval
+	gpu, err = f.st.ListGPUIntervals(f.ctx, store.LedgerFilter{PodIDs: []string{b.ID}})
+	require.NoError(t, err)
+	require.Len(t, gpu, 1)
+	require.Equal(t, f.clock.Now(), *gpu[0].EndedAt)
+}

@@ -12,9 +12,11 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // billing time zones without the host's zoneinfo (distroless image)
 )
 
 // Config is the hub's configuration. Build it with Load.
@@ -44,6 +46,11 @@ type Config struct {
 	PodsAllowCustomImages bool          // HUB_PODS_ALLOW_CUSTOM_IMAGES: operators and admins may use their own images (D3)
 	PodExecMaxSessions    int           // HUB_POD_EXEC_MAX_SESSIONS
 	PodExecIdleTimeout    time.Duration // HUB_POD_EXEC_IDLE_TIMEOUT
+
+	// Billing (spec 13 §10.1).
+	BillingCurrency string         // HUB_BILLING_CURRENCY: ISO 4217 code shown with amounts
+	BillingTimeZone string         // HUB_BILLING_TIMEZONE: IANA name; month and day boundaries
+	BillingLocation *time.Location // BillingTimeZone, loaded
 
 	// LiteLLM metering add-on (spec 12 §3.1). Off when LiteLLMURL is empty;
 	// then the other fields are ignored and left zero.
@@ -115,6 +122,9 @@ const (
 
 	DefaultPodExecMaxSessions = 50
 	DefaultPodExecIdleTimeout = DefaultShellIdleTimeout // as the web shell (spec 13 §5.5)
+
+	DefaultBillingCurrency = "USD"
+	DefaultBillingTimeZone = "Asia/Singapore"
 
 	DefaultUpstreamAddr = ":8081"
 	DefaultUpstreamURL  = "http://hub:8081" // the hub's compose service name
@@ -193,6 +203,7 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 	}
 
 	l.litellm(&c)
+	l.billing(&c)
 
 	c.AgentCAFile = l.str("HUB_AGENT_CA_FILE", "")
 	if c.AgentCAFile != "" {
@@ -204,6 +215,23 @@ func Load(getenv func(string) string, isTerminal bool) (Config, error) {
 	}
 	return c, nil
 }
+
+// billing reads the currency and time zone of statements (spec 13 §10.1).
+func (l *loader) billing(c *Config) {
+	c.BillingCurrency = l.str("HUB_BILLING_CURRENCY", DefaultBillingCurrency)
+	if !currencyRe.MatchString(c.BillingCurrency) {
+		l.fail("HUB_BILLING_CURRENCY: %q must be a three-letter ISO 4217 code, such as USD or SGD", c.BillingCurrency)
+	}
+	c.BillingTimeZone = l.str("HUB_BILLING_TIMEZONE", DefaultBillingTimeZone)
+	loc, err := time.LoadLocation(c.BillingTimeZone)
+	if err != nil || c.BillingTimeZone == "Local" {
+		l.fail("HUB_BILLING_TIMEZONE: %q is not an IANA time zone, such as Asia/Singapore or UTC", c.BillingTimeZone)
+		return
+	}
+	c.BillingLocation = loc
+}
+
+var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // litellm reads the LiteLLM add-on settings (spec 12 §3.1). They are only
 // read when HUB_LITELLM_URL is set. LiteLLM and the upstream listener live

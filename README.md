@@ -64,6 +64,8 @@ Environment variables only. The hub refuses to start on any invalid value and li
 | `HUB_PODS_ALLOW_CUSTOM_IMAGES` | `false` | Let operators and admins create GPU pods from their own images |
 | `HUB_POD_EXEC_MAX_SESSIONS` | `50` | Open GPU pod terminals at once |
 | `HUB_POD_EXEC_IDLE_TIMEOUT` | `30m` | A GPU pod terminal with no input closes after this |
+| `HUB_BILLING_CURRENCY` | `USD` | ISO 4217 code shown with prices, costs and statements |
+| `HUB_BILLING_TIMEZONE` | `Asia/Singapore` | IANA time zone of billing months and days; the hub refuses to start on an unknown one |
 | `HUB_BOOTSTRAP_ADMIN_PASSWORD` | empty | Password for the local `admin` created on first start, when no enabled local admin exists. Must meet the password policy (12–128 characters, not the username, not a common password), or the hub refuses to start. Empty: a 20-character password is generated and logged once at WARN, and must be changed at first login. Never changes an existing admin's password |
 | `HUB_AUTH_CONFIG` | empty | Not supported yet (LDAP comes later): the hub refuses to start when it is set |
 | `HUB_SESSION_IDLE_TIMEOUT` | `8h` | A browser session ends after this long without a request (sliding) |

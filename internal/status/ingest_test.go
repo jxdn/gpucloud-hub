@@ -49,15 +49,27 @@ type fixture struct {
 	ctx   context.Context
 	st    *store.Store
 	clock *clock
+	dir   string // the store's data directory, for reopening it
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	clk := &clock{now: time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)}
-	st, err := store.Open(context.Background(), t.TempDir(), store.WithClock(clk.Now))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-	return &fixture{t: t, ctx: context.Background(), st: st, clock: clk}
+	f := &fixture{t: t, ctx: context.Background(), clock: clk, dir: t.TempDir()}
+	f.reopen()
+	t.Cleanup(func() { _ = f.st.Close() })
+	return f
+}
+
+// reopen closes the store, if open, and opens it again: a hub restart.
+func (f *fixture) reopen() {
+	f.t.Helper()
+	if f.st != nil {
+		require.NoError(f.t, f.st.Close())
+	}
+	st, err := store.Open(f.ctx, f.dir, store.WithClock(f.clock.Now))
+	require.NoError(f.t, err)
+	f.st = st
 }
 
 // cluster creates a cluster in this status.

@@ -216,6 +216,20 @@ func (s *Service) UpdateUser(ctx context.Context, userID string, req api.UpdateU
 				return err
 			}
 		}
+		if req.BillingCode != nil && *req.BillingCode != u.BillingCode {
+			if err := tx.SetUserBillingCode(ctx, u.ID, *req.BillingCode); err != nil {
+				return err
+			}
+			msg := fmt.Sprintf("user %s billing code set to %q", who, *req.BillingCode)
+			if *req.BillingCode == "" {
+				msg = "user " + who + " billing code cleared"
+			}
+			if _, err := tx.AddEvent(ctx, api.Event{
+				Type: store.EventAuthUserUpdated, Message: msg, Actor: actor, IP: ip,
+			}); err != nil {
+				return err
+			}
+		}
 		out, err = tx.GetUser(ctx, u.ID)
 		return err
 	})

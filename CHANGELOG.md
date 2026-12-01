@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- P2-1, billing v1 for GPU and disk (spec 13 §10.1; needs gpucloud-api v0.11.0). Migration 0005:
+  `billing_prices` (append-only), `pod_disk_intervals` (open while the agent reports the pod's
+  PVC, closed when it is gone, on hard delete and on cluster delete; a disconnect or restart
+  changes nothing), `model` and `pod_name` on `pod_gpu_intervals`, `users.billing_code`. A pure
+  pricing engine (`internal/billing`): micros, split at price changes and month/day boundaries
+  in the billing time zone, GPU per GPU-hour, disk per GiB-month of 730 h, exact integer maths
+  rounded half up per piece, statements rounded half up to cents per line. Routes:
+  `GET /api/v1/billing/prices` (everyone: current and upcoming; admins also the history),
+  `POST /api/v1/billing/prices` (admin; event `billing.price_changed`),
+  `GET /api/v1/billing/usage`, `/usage/export.csv` and `/statements?month=` (their own below
+  admin, 403 for another `?user=`; viewers 403). `PATCH /users/{id}` takes `billingCode`.
+  Offers carry `pricePerHourMicros`, pods `costMicros`. New settings `HUB_BILLING_CURRENCY`
+  (USD) and `HUB_BILLING_TIMEZONE` (Asia/Singapore; time zone data is embedded).
+
 - P1-0, the `user` role (doc 10 §2, spec 13 §1.1; gpucloud-api v0.8.0). Authorization is now by
   action (`auth.Can(role, action)`, `requireAction` on each route group) instead of a role
   ladder, since a user sees less than a viewer. A user may use their own account, tokens and
