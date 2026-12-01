@@ -154,18 +154,27 @@ func (s *Server) exportUsage(w http.ResponseWriter, r *http.Request) {
 // that still exist.
 type usageNameTables struct {
 	endpoints map[string]store.Endpoint
-	users     map[string]string // ID -> "<provider>:<username>"
-	tokens    map[string]string // ID -> name
+	external  map[string]store.ExternalEndpoint // spec 12 §8.3
+	users     map[string]string                 // ID -> "<provider>:<username>"
+	tokens    map[string]string                 // ID -> name
 }
 
 func (s *Server) usageNames(ctx context.Context) (usageNameTables, error) {
-	n := usageNameTables{endpoints: map[string]store.Endpoint{}, users: map[string]string{}, tokens: map[string]string{}}
+	n := usageNameTables{endpoints: map[string]store.Endpoint{}, external: map[string]store.ExternalEndpoint{},
+		users: map[string]string{}, tokens: map[string]string{}}
 	eps, err := s.store.ListEndpoints(ctx, "")
 	if err != nil {
 		return n, err
 	}
 	for _, e := range eps {
 		n.endpoints[e.ID] = e
+	}
+	exts, err := s.store.ListExternalEndpoints(ctx)
+	if err != nil {
+		return n, err
+	}
+	for _, e := range exts {
+		n.external[e.ID] = e
 	}
 	users, err := s.store.ListUsers(ctx)
 	if err != nil {
@@ -228,6 +237,9 @@ func buildUsage(q api.UsageQuery, days []litellm.Day, names usageNameTables) ([]
 				Requests: m.APIRequests, Errors: m.FailedRequests,
 				PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens, TotalTokens: m.TotalTokens,
 			}}
+		if e, ok := names.external[k.endpointID]; ok {
+			row.EndpointName, row.ClusterName = e.Name, externalClusterName
+		}
 		if e, ok := names.endpoints[k.endpointID]; ok {
 			row.EndpointName, row.ClusterID, row.ClusterName = e.Name, e.ClusterID, e.ClusterName
 		}
@@ -336,11 +348,19 @@ func modelOf(key string, names usageNameTables) string {
 	return servedModel(key, names)
 }
 
-// servedModel is the model name an endpoint serves: its name. For an
-// endpoint that no longer exists, the ID stands in.
+// externalClusterName is the cluster name usage rows show for an external
+// endpoint (spec 12 §8.3).
+const externalClusterName = "external"
+
+// servedModel is the model name an endpoint serves: its name, or an
+// external endpoint's upstream model. For an endpoint that no longer
+// exists, the ID stands in.
 func servedModel(endpointID string, names usageNameTables) string {
 	if e, ok := names.endpoints[endpointID]; ok {
 		return e.Name
+	}
+	if e, ok := names.external[endpointID]; ok {
+		return e.Model
 	}
 	return endpointID
 }

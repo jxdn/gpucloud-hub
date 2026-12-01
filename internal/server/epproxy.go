@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jxdn/gpucloud-api/api"
+	"github.com/jxdn/gpucloud-api/ids"
 
 	"github.com/jxdn/gpucloud-hub/internal/auth"
 	"github.com/jxdn/gpucloud-hub/internal/desired"
@@ -81,8 +82,13 @@ func (s *Server) epAuthenticate(next http.Handler) http.Handler {
 // cluster_not_connected without a tunnel. Then, with the LiteLLM add-on on,
 // the metered OpenAI calls go through LiteLLM (spec 12 §3.4); everything
 // else is a streaming reverse proxy to the agent's
-// /svc/hub-workloads/inf-{name}/8000/*.
+// /svc/hub-workloads/inf-{name}/8000/*. An ext- ID is an external
+// endpoint (spec 12 §8, external.go).
 func (s *Server) inferenceProxy(w http.ResponseWriter, r *http.Request) {
+	if id := chi.URLParam(r, "endpointId"); ids.IsExternalEndpointID(id) {
+		s.externalProxy(w, r, id)
+		return
+	}
 	e, tr, ok := s.readyEndpoint(w, r)
 	if !ok {
 		return
@@ -90,7 +96,7 @@ func (s *Server) inferenceProxy(w http.ResponseWriter, r *http.Request) {
 	target := endpointTarget(e, proxy.EndpointPrefix)
 	if s.meter != nil {
 		if path, metered := meteredPath(r.Method, target.Rest(r.URL.Path)); metered {
-			s.meteredProxy(w, r, e, path)
+			s.meteredProxy(w, r, meterEndpoint(e), path)
 			return
 		}
 	}

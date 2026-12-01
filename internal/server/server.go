@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jxdn/gpucloud-api/api"
 	"github.com/jxdn/gpucloud-api/tunnel"
 	"github.com/jxdn/gpucloud-api/version"
 
@@ -60,6 +61,11 @@ type Server struct {
 	upstream       http.Handler      // the internal upstream listener (upstream.go)
 	background     sync.WaitGroup    // best-effort LiteLLM work started by requests
 
+	// External endpoints (spec 12 §8): their health checks, and the
+	// resolver of the SSRF guard (tests replace both).
+	extHealth *externalHealth
+	lookupIP  lookupIPFunc
+
 	// Browser links (spec 13 §10.2); both nil when HUB_PODS_PUBLIC_URL is unset.
 	links       *podLinks
 	podsHandler http.Handler // the pods listener's router
@@ -87,6 +93,8 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 		stopping:        make(chan struct{}),
 		apiVersion:      version.APIVersion(),
 	}
+	s.extHealth = newExternalHealth(api.BlockedUpstreamIP)
+	s.lookupIP = defaultLookupIP
 	s.shells = s.newShellManager()
 	s.podExecs = s.newPodExecManager()
 	if cfg.PodsPublicURL != "" {
@@ -195,6 +203,13 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 			r.Method(http.MethodGet, "/inference/{id}",
 				byAction(auth.ActionView, http.HandlerFunc(s.getInference), auth.ActionCallInference, http.HandlerFunc(s.getInferenceSummary)))
 
+			// External endpoints (spec 12 §8): admins in full, everyone who
+			// may call inference the summary; admins add and delete them.
+			r.Method(http.MethodGet, "/external-endpoints",
+				byAction(auth.ActionAdmin, http.HandlerFunc(s.listExternal), auth.ActionCallInference, http.HandlerFunc(s.listExternalSummary)))
+			r.Method(http.MethodGet, "/external-endpoints/{id}",
+				byAction(auth.ActionAdmin, http.HandlerFunc(s.getExternal), auth.ActionCallInference, http.HandlerFunc(s.getExternalSummary)))
+
 			// view: clusters, endpoints, events, runtimes. Not users.
 			r.Group(func(r chi.Router) {
 				r.Use(requireAction(auth.ActionView))
@@ -222,6 +237,8 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Get("/clusters/{id}/pod-settings", s.getPodSettings)
 				r.Put("/clusters/{id}/pod-settings", s.putPodSettings)
 				r.Post("/billing/prices", s.setPrice)
+				r.Post("/external-endpoints", s.createExternal)
+				r.Delete("/external-endpoints/{id}", s.deleteExternal)
 
 				r.Get("/admin/tokens", s.listAllTokens)
 				r.Get("/users", s.listUsers)

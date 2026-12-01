@@ -22,6 +22,8 @@ const (
 	EventEndpointPhaseChanged      = "endpoint.phase_changed"
 	EventEndpointDeleteRequested   = "endpoint.delete_requested"
 	EventEndpointDeleted           = "endpoint.deleted"
+	EventExternalCreated           = "external_endpoint.created" // spec 12 §8
+	EventExternalDeleted           = "external_endpoint.deleted"
 	EventShellOpened               = "shell.opened"
 	EventShellClosed               = "shell.closed"
 )

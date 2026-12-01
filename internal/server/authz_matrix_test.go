@@ -90,6 +90,8 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/runtimes", view},
 	{http.MethodGet, "/api/v1/inference", summary},
 	{http.MethodGet, "/api/v1/inference/{id}", summary},
+	{http.MethodGet, "/api/v1/external-endpoints", summary},      // in full to admins only (spec 12 §8.1)
+	{http.MethodGet, "/api/v1/external-endpoints/{id}", summary}, // the same
 	{http.MethodGet, "/api/v1/pods/offers", self},
 	{http.MethodGet, "/api/v1/pods/templates", self},
 
@@ -119,6 +121,8 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/clusters/{id}/pod-settings", admin},
 	{http.MethodPut, "/api/v1/clusters/{id}/pod-settings", admin},
 	{http.MethodPost, "/api/v1/billing/prices", admin},
+	{http.MethodPost, "/api/v1/external-endpoints", admin},
+	{http.MethodDelete, "/api/v1/external-endpoints/{id}", admin},
 	{http.MethodGet, "/api/v1/clusters/{id}/shell", admin}, // WebSocket; plus the Origin check for cookies
 	{http.MethodGet, "/api/v1/admin/tokens", admin},
 	{http.MethodGet, "/api/v1/users", admin},

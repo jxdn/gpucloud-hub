@@ -1,6 +1,7 @@
 package litellm
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -258,7 +259,20 @@ type Endpoint struct {
 	Name      string // the served model name (every runtime serves the endpoint's name)
 	Ready     bool
 	Deleting  bool
+
+	// An external endpoint (spec 12 §8) sets APIBase: LiteLLM then calls it
+	// directly, with APIKey (or ExternalNoKey), instead of the hub's upstream
+	// listener. Label is its hub name, for model_info; Name is the upstream
+	// model ID.
+	APIBase string
+	APIKey  string
+	Label   string
 }
+
+// ExternalNoKey is the api_key of an external endpoint without one:
+// LiteLLM's OpenAI client refuses an empty key, and servers without
+// authentication ignore it.
+const ExternalNoKey = "none"
 
 // ModelName is the LiteLLM model of an endpoint's served model name:
 // "openai/<name>", LiteLLM's OpenAI-compatible provider.
@@ -276,6 +290,11 @@ func (a *Addon) model(e Endpoint) Model {
 			CooldownTime: &zero,
 		},
 		Info: ModelInfo{EndpointID: e.ID, ClusterID: e.ClusterID, EndpointName: e.Name},
+	}
+	if e.APIBase != "" {
+		m.Params.APIBase = e.APIBase
+		m.Params.APIKey = cmp.Or(e.APIKey, ExternalNoKey)
+		m.Info.EndpointName = cmp.Or(e.Label, e.Name)
 	}
 	m.Info.Sync = fingerprint(m)
 	return m

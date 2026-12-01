@@ -527,3 +527,28 @@ func TestErrorMessages(t *testing.T) {
 	_, err := bad.ListModels(context.Background())
 	require.ErrorContains(t, err, "HTTP 401")
 }
+
+// Spec 12 §8.3: an external endpoint's model calls its upstream directly,
+// with its key or "none", and a changed key or URL is drift.
+func TestExternalModel(t *testing.T) {
+	a := newAddon(nil)
+	e := Endpoint{ID: "ext-aaaaaaaaaa", Name: "llama", Ready: true, APIBase: "http://10.1.2.3:8000/v1", APIKey: "k1", Label: "lab-vllm"}
+	m := a.model(e)
+	if m.Name != e.ID || m.Params.Model != "openai/llama" || m.Params.APIBase != e.APIBase || m.Params.APIKey != "k1" ||
+		m.Info.EndpointName != "lab-vllm" || m.Info.EndpointID != e.ID {
+		t.Fatalf("model = %+v", m)
+	}
+	noKey := e
+	noKey.APIKey = ""
+	if got := a.model(noKey).Params.APIKey; got != ExternalNoKey {
+		t.Errorf("api_key without a key = %q, want %q", got, ExternalNoKey)
+	}
+	if a.model(noKey).Info.Sync == m.Info.Sync {
+		t.Error("a changed key must change the fingerprint")
+	}
+	moved := e
+	moved.APIBase = "http://10.1.2.4:8000/v1"
+	if a.model(moved).Info.Sync == m.Info.Sync {
+		t.Error("a changed URL must change the fingerprint")
+	}
+}

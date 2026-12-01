@@ -93,7 +93,7 @@ func newLiteLLMTransport() *http.Transport {
 // LiteLLM user and key and the endpoint's LiteLLM model exist, and streams
 // LiteLLM's answer back with the served model name restored. Any failure to
 // reach LiteLLM is a 503 metering_unavailable: calls never bypass metering.
-func (s *Server) meteredProxy(w http.ResponseWriter, r *http.Request, e store.Endpoint, litellmPath string) {
+func (s *Server) meteredProxy(w http.ResponseWriter, r *http.Request, e litellm.Endpoint, litellmPath string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, openai.MaxRequestBody))
 	var tooLarge *http.MaxBytesError
 	switch {
@@ -116,7 +116,7 @@ func (s *Server) meteredProxy(w http.ResponseWriter, r *http.Request, e store.En
 	caller := meterCaller(auth.PrincipalFrom(r.Context()))
 	key, err := s.meter.EnsureKey(r.Context(), caller)
 	if err == nil {
-		err = s.meter.EnsureModel(r.Context(), meterEndpoint(e))
+		err = s.meter.EnsureModel(r.Context(), e)
 	}
 	if err != nil {
 		s.meteringUnavailable(w, r, e, err)
@@ -190,7 +190,7 @@ func (s *Server) meteredProxy(w http.ResponseWriter, r *http.Request, e store.En
 
 // meteringUnavailable answers a metered call that LiteLLM can't take: 503
 // metering_unavailable in OpenAI format (spec 12 §2).
-func (s *Server) meteringUnavailable(w http.ResponseWriter, r *http.Request, e store.Endpoint, err error) {
+func (s *Server) meteringUnavailable(w http.ResponseWriter, r *http.Request, e litellm.Endpoint, err error) {
 	var uerr *url.Error
 	if errors.As(err, &uerr) {
 		err = uerr.Err // the URL may carry the query string
@@ -208,7 +208,7 @@ func (s *Server) meteringUnavailable(w http.ResponseWriter, r *http.Request, e s
 // fine. Any other OpenAI error body gets its message cleaned of LiteLLM's
 // wording (litellm.CleanError), keeping the status. Bodies that aren't
 // OpenAI errors, or are larger than litellm.MaxErrorBody, pass through.
-func cleanErrorResponse(resp *http.Response, e store.Endpoint) error {
+func cleanErrorResponse(resp *http.Response, e litellm.Endpoint) error {
 	body, full, err := peekBody(resp, litellm.MaxErrorBody)
 	if err != nil {
 		_ = resp.Body.Close()
@@ -307,15 +307,23 @@ func meterEndpoint(e store.Endpoint) litellm.Endpoint {
 	}
 }
 
-// meterEndpoints lists every endpoint for the LiteLLM reconciler.
+// meterEndpoints lists every endpoint for the LiteLLM reconciler: the
+// hub's and the external ones (spec 12 §8.3).
 func (s *Server) meterEndpoints(ctx context.Context) ([]litellm.Endpoint, error) {
 	eps, err := s.store.ListEndpoints(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	out := make([]litellm.Endpoint, len(eps))
-	for i, e := range eps {
-		out[i] = meterEndpoint(e)
+	exts, err := s.store.ListExternalEndpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]litellm.Endpoint, 0, len(eps)+len(exts))
+	for _, e := range eps {
+		out = append(out, meterEndpoint(e))
+	}
+	for _, e := range exts {
+		out = append(out, externalMeterEndpoint(e))
 	}
 	return out, nil
 }

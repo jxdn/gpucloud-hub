@@ -185,6 +185,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	srv := server.New(cfg, log, st, authSvc, tunnel.NewRegistry(), catalog, notifier, meter)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	go srv.RunExternalHealth(ctx)
 	upstreamErr := make(chan error, 1)
 	if upstreamLn != nil {
 		go srv.RunLiteLLM(ctx)
