@@ -32,6 +32,7 @@ type fakeAPIServer struct {
 	mu      sync.Mutex
 	reqs    []recordedRequest
 	resizes []string
+	closes  []string      // channel 255 frames
 	release chan struct{} // logs?follow=true writes its second line after this closes
 	refuse  atomic.Int32  // exec answers this status instead of upgrading, if set
 }
@@ -148,7 +149,16 @@ func (f *fakeAPIServer) exec(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			_ = conn.Write(ctx, websocket.MessageBinary, append([]byte{2}, "resized\n"...))
 		case 255:
-			// stdin closed: the session is ending
+			// stdin closed: a piped exec's shell reads EOF, prints its last
+			// output (on stderr too) and exits 0.
+			f.mu.Lock()
+			f.closes = append(f.closes, string(data))
+			f.mu.Unlock()
+			_ = conn.Write(ctx, websocket.MessageBinary, append([]byte{2}, "on stderr\n"...))
+			_ = conn.Write(ctx, websocket.MessageBinary, append([]byte{1}, "ok\n"...))
+			_ = conn.Write(ctx, websocket.MessageBinary, append([]byte{3}, `{"status":"Success"}`...))
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+			return
 		}
 	}
 }
@@ -393,11 +403,11 @@ func TestPodPortForward(t *testing.T) {
 }
 
 // execDial opens the terminal of pod as who.
-func (h *streamHub) execDial(t *testing.T, who, podID string) (*websocket.Conn, *http.Response, error) {
+func (h *streamHub) execDial(t *testing.T, who, podID string, query ...string) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	u := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/v1/pods/" + podID + "/exec"
+	u := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/v1/pods/" + podID + "/exec" + strings.Join(query, "")
 	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + h.tokens[who]}},
 	})
@@ -471,6 +481,7 @@ func TestPodExec(t *testing.T) {
 	require.Equal(t, []string{"sh", "-c", podExecShell}, q["command"])
 	require.Equal(t, "main", q.Get("container"))
 	require.Equal(t, "true", q.Get("tty"))
+	require.Empty(t, q.Get("stderr"), "Kubernetes refuses stderr with a TTY")
 	require.Equal(t, "hub:users", rec.Header.Get(api.HeaderIdentityGroup))
 	require.Equal(t, "hub:local:alice", rec.Header.Get(api.HeaderIdentityUser))
 
@@ -488,6 +499,40 @@ func TestPodExec(t *testing.T) {
 	require.Contains(t, h.podEventsOf(t, pod.ID, store.EventPodExecClosed)[0].Message, "process exited with code 3")
 	require.Empty(t, h.podEventsOf(t, pod.ID, store.EventPodAdminAccess))
 	require.Eventually(t, func() bool { return h.srv.podExecs.Active() == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// Piped exec (spec 13 §10): ?tty=false runs without a TTY, with stderr;
+// stdin_eof closes stdin, and output is relayed until the process ends.
+func TestPodExecPiped(t *testing.T) {
+	h := newStreamHub(t)
+	pod := h.pods["alice"]
+	resp := h.as(t, "alice", http.MethodGet, "/api/v1/pods/"+pod.ID+"/exec?tty=bogus")
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Equal(t, api.CodeValidation, readAPIError(t, resp).Code)
+
+	conn, _, err := h.execDial(t, "alice", pod.ID, "?tty=false")
+	require.NoError(t, err)
+	readFrame(t, conn)                                                                   // ready
+	writeFrame(t, conn, websocket.MessageText, `{"type":"resize","cols":120,"rows":40}`) // no TTY: not forwarded
+	writeFrame(t, conn, websocket.MessageBinary, "echo ok\n")
+	_, out := readFrame(t, conn)
+	require.Equal(t, "echo ok\n", out)
+	writeFrame(t, conn, websocket.MessageText, `{"type":"stdin_eof"}`)
+	writeFrame(t, conn, websocket.MessageBinary, "after eof\n") // dropped: stdin is closed
+	code, reason, tail := closeStatus(t, conn)
+	require.Equal(t, websocket.StatusNormalClosure, code)
+	require.Equal(t, string(podexec.ReasonExited), reason)
+	require.Equal(t, "on stderr\nok\n", tail, "output after stdin_eof, stderr merged, no session banner")
+	require.NotContains(t, tail, "after eof")
+
+	q, err := url.ParseQuery(h.api.last(t, "/exec").Query)
+	require.NoError(t, err)
+	require.Equal(t, "false", q.Get("tty"))
+	require.Equal(t, "true", q.Get("stderr"))
+	h.api.mu.Lock()
+	defer h.api.mu.Unlock()
+	require.Empty(t, h.api.resizes)
+	require.Equal(t, []string{"\xff\x00"}, h.api.closes, "stdin_eof is one [255,0]")
 }
 
 func TestPodExecAdminAccess(t *testing.T) {

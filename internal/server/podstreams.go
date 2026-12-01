@@ -289,12 +289,16 @@ func (s *Server) newPodExecManager() *podexec.Manager {
 }
 
 // podExecURL is the exec WebSocket of the pod's main container, running
-// podExecShell with a TTY.
-func podExecURL(p store.Pod) string {
+// podExecShell, with a TTY or (piped input) without one and with stderr:
+// Kubernetes refuses stderr with a TTY, where it is part of stdout.
+func podExecURL(p store.Pod, tty bool) string {
 	q := url.Values{
 		"container": {desired.PodContainerName},
-		"stdin":     {"true"}, "stdout": {"true"}, "tty": {"true"},
+		"stdin":     {"true"}, "stdout": {"true"}, "tty": {strconv.FormatBool(tty)},
 		"command": {"sh", "-c", podExecShell},
+	}
+	if !tty {
+		q.Set("stderr", "true")
 	}
 	return "ws://agent" + podK8sPath(p, "exec") + "?" + q.Encode()
 }
@@ -303,12 +307,25 @@ func podExecURL(p store.Pod) string {
 // terminal (spec 13 §5.5). The route middleware has checked the Origin of a
 // cookie-authenticated upgrade.
 //
-// Before upgrading: 426 for a plain GET, 409 pod_not_running, 503 without a
+// ?tty=false (default true; spec 13 §10) runs it without a TTY, for piped
+// input: stdout and stderr merged, no resize, and stdin ended by the
+// {"type":"stdin_eof"} control message.
+//
+// Before upgrading: 400 for a bad tty, 426 for a plain GET, 409 pod_not_running, 503 without a
 // tunnel, 429 at HUB_POD_EXEC_MAX_SESSIONS. Then it records pod.admin_access
 // if due, opens the exec stream (a refusal closes the browser socket with a
 // short reason), records pod.exec_opened, bridges until the session ends and
 // records pod.exec_closed. The handler blocks for the whole session.
 func (s *Server) podExec(w http.ResponseWriter, r *http.Request) {
+	tty := true
+	switch v := r.URL.Query().Get("tty"); v {
+	case "", "true":
+	case "false":
+		tty = false
+	default:
+		writeError(w, http.StatusBadRequest, api.CodeValidation, `tty: must be "true" or "false"`)
+		return
+	}
 	if !isWebSocketUpgrade(r) {
 		w.Header().Set("Upgrade", "websocket")
 		writeError(w, http.StatusUpgradeRequired, codeUpgradeMissing, "the pod terminal is a WebSocket: connect with ws:// or wss://")
@@ -343,7 +360,7 @@ func (s *Server) podExec(w http.ResponseWriter, r *http.Request) {
 	user, group := podIdentity(p)
 	hdr := http.Header{}
 	setHubIdentity(hdr, user, group)
-	up, err := podexec.Dial(ctx, tr, podExecURL(a.pod), hdr)
+	up, err := podexec.Dial(ctx, tr, podExecURL(a.pod, tty), hdr)
 	if err != nil {
 		var derr *podexec.DialError
 		msg := "could not reach the pod"
@@ -369,7 +386,7 @@ func (s *Server) podExec(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	reason := podexec.Session{
-		Browser: conn, Upstream: up, Pod: a.pod.Name, IdleTimeout: s.cfg.PodExecIdleTimeout, Log: log,
+		Browser: conn, Upstream: up, Pod: a.pod.Name, IdleTimeout: s.cfg.PodExecIdleTimeout, NoTTY: !tty, Log: log,
 	}.Run(ctx)
 
 	took := time.Since(start).Round(time.Second)

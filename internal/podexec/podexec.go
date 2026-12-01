@@ -4,9 +4,13 @@
 // v5.channel.k8s.io WebSocket protocol. The hub has no client-go; this is
 // the whole of the protocol it needs.
 //
-// Browser side: binary frames are stdin and stdout; a text frame
-// {"type":"resize","cols":N,"rows":N} resizes the terminal; the hub sends
-// {"type":"ready","pod":"<name>"} first.
+// Browser side: binary frames are stdin and stdout (stdout and stderr merged
+// when there is no TTY); text frames are control messages:
+// {"type":"resize","cols":N,"rows":N} resizes the terminal (TTY only), and
+// {"type":"stdin_eof"} ends stdin (piped input, e.g. `hubctl pod exec` with
+// no terminal): the hub closes the stream's stdin and keeps relaying output
+// until the process ends; later input is ignored. Unknown control messages
+// are ignored. The hub sends {"type":"ready","pod":"<name>"} first.
 //
 // Cluster side: every message is binary, and its first byte is the channel:
 // 0 stdin, 1 stdout, 2 stderr, 3 error (a metav1.Status when the process
@@ -199,6 +203,7 @@ type Session struct {
 	Upstream    *websocket.Conn
 	Pod         string        // the pod's name, for the ready frame
 	IdleTimeout time.Duration // reset on every browser frame
+	NoTTY       bool          // the exec has no TTY: resize messages are ignored
 	Log         *slog.Logger
 }
 
@@ -279,7 +284,8 @@ func (s Session) closeUpstream() {
 	_ = s.Upstream.Close(websocket.StatusNormalClosure, "")
 }
 
-// notify prints why the session ended and closes the browser's WebSocket.
+// notify prints why the session ended (in a terminal) and closes the
+// browser's WebSocket with the reason.
 func (s Session) notify(reason Reason) {
 	code := websocket.StatusNormalClosure
 	switch reason {
@@ -290,7 +296,9 @@ func (s Session) notify(reason Reason) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
-	_ = s.Browser.Write(ctx, websocket.MessageBinary, []byte("\r\n[session closed: "+string(reason)+"]\r\n"))
+	if !s.NoTTY { // piped output stays exactly the process's output
+		_ = s.Browser.Write(ctx, websocket.MessageBinary, []byte("\r\n[session closed: "+string(reason)+"]\r\n"))
+	}
 	_ = s.Browser.Close(code, truncate(string(reason), maxReasonBytes))
 }
 
@@ -322,10 +330,12 @@ func (s Session) pumpOutput(ctx context.Context, done chan<- Reason) {
 	}
 }
 
-// pumpInput copies browser stdin to channel 0 and resizes to channel 4,
-// and signals activity for the idle timeout.
+// pumpInput copies browser stdin to channel 0, resizes to channel 4 and
+// stdin_eof to a channel 255 close of stdin, and signals activity for the
+// idle timeout.
 func (s Session) pumpInput(ctx context.Context, activity chan<- struct{}, done chan<- struct{}) {
 	defer close(done)
+	eof := false
 	for {
 		typ, data, err := s.Browser.Read(ctx)
 		if err != nil {
@@ -336,10 +346,14 @@ func (s Session) pumpInput(ctx context.Context, activity chan<- struct{}, done c
 		default:
 		}
 		var frame []byte
-		switch typ {
-		case websocket.MessageBinary:
+		switch {
+		case eof:
+			continue // stdin is closed
+		case typ == websocket.MessageBinary:
 			frame = append([]byte{chStdin}, data...)
-		case websocket.MessageText:
+		case controlType(data) == "stdin_eof":
+			frame, eof = []byte{chClose, chStdin}, true
+		case !s.NoTTY:
 			frame = resizeFrame(data)
 		}
 		if frame == nil {
@@ -349,6 +363,15 @@ func (s Session) pumpInput(ctx context.Context, activity chan<- struct{}, done c
 			return
 		}
 	}
+}
+
+// controlType is the type of a browser control message, or "".
+func controlType(data []byte) string {
+	var msg struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(data, &msg)
+	return msg.Type
 }
 
 // resizeFrame turns a browser control message into a channel 4 frame, or
