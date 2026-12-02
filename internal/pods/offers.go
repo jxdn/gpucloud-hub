@@ -269,7 +269,7 @@ func Place(c Cluster, product string, tpl api.PodTemplate, gpus, diskGiB int) (P
 	}
 	m, _, ok := api.ModelForProduct(product)
 	if !ok {
-		return fail("gpuProduct", "must be the GPU product of an offer (A40, H100, H200 or B200)")
+		return fail("gpuProduct", "must be the GPU product of an offer (A40, H100, H200, B200, RTXA6000, RTX6000Ada or RTXPRO6000)")
 	}
 	need := modelMin(m)
 	if tpl.MinCUDA.AtLeast(need) {
