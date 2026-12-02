@@ -18,6 +18,7 @@ func TestCan(t *testing.T) {
 		ActionCallInference: {admin, op, user, viewer},
 		ActionView:          {admin, op, viewer},
 		ActionKubectl:       {admin, op, viewer},
+		ActionClusterView:   {admin, op},
 		ActionDeploy:        {admin, op},
 		ActionPods:          {admin, op, user},
 		ActionAdmin:         {admin},

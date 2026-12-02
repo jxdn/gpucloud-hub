@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- CV-1, cluster view (needs gpucloud-api v0.16.0): `GET /api/v1/clusters/{id}/resources`
+  (nodes and totals: CPU, memory, GPU capacity / allocatable / requested, pod counts, optional
+  metrics.k8s.io usage) and `GET /api/v1/clusters/{id}/workloads?namespace=` (pods, at most
+  2000, then `truncated`). Admin and operator (`auth.ActionClusterView`). The hub reads the
+  cluster through the tunnel as the caller, like /k8s; the cluster's 403 is passed on, other
+  failures are 502, 10 s timeout. No agent change.
+
 - P2-8 (spec 13 §10.5; needs gpucloud-api v0.15.0): `GET /api/v1/system/status` adds
   `pods: {linksEnabled, linksBaseUrl?, sshEnabled}` from `HUB_PODS_PUBLIC_URL` and
   `HUB_POD_TOOLS_IMAGE`, for every role.

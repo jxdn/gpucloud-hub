@@ -27,6 +27,10 @@ const (
 	// ActionKubectl: /k8s/* through the hub, as the role's Kubernetes group
 	// (api.KubeGroupForRole).
 	ActionKubectl Action = "use kubectl"
+	// ActionClusterView: a cluster's nodes, resources and pods, read from
+	// the cluster as the caller (CV-1). Not viewers or users: users must not
+	// see other users' pods.
+	ActionClusterView Action = "view cluster resources and pods"
 	// ActionDeploy: deploy and delete inference endpoints.
 	ActionDeploy Action = "deploy inference endpoints"
 	// ActionPods: create and manage your own GPU pods (spec 13 §1.1, D2).
@@ -44,6 +48,7 @@ var can = map[Action][]api.Role{
 	ActionCallInference: {api.RoleAdmin, api.RoleOperator, api.RoleUser, api.RoleViewer},
 	ActionView:          {api.RoleAdmin, api.RoleOperator, api.RoleViewer},
 	ActionKubectl:       {api.RoleAdmin, api.RoleOperator, api.RoleViewer},
+	ActionClusterView:   {api.RoleAdmin, api.RoleOperator},
 	ActionDeploy:        {api.RoleAdmin, api.RoleOperator},
 	ActionPods:          {api.RoleAdmin, api.RoleOperator, api.RoleUser},
 	ActionAdmin:         {api.RoleAdmin},

@@ -220,6 +220,14 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store, authSvc *auth.Ser
 				r.Get("/runtimes", s.listRuntimes)
 			})
 
+			// cluster view (CV-1): operator and admin, read as the caller.
+			r.Group(func(r chi.Router) {
+				r.Use(requireAction(auth.ActionClusterView))
+
+				r.Get("/clusters/{id}/resources", s.clusterResources)
+				r.Get("/clusters/{id}/workloads", s.clusterWorkloads)
+			})
+
 			// deploy: operator and admin.
 			r.Group(func(r chi.Router) {
 				r.Use(requireAction(auth.ActionDeploy))

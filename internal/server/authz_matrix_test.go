@@ -29,13 +29,14 @@ const (
 	self                      // any role (auth.ActionSelf), session or token
 	summary                   // any role: in full with auth.ActionView, the summary to users
 	view                      // the roles of these auth actions, session or token
+	clusterView
 	deploy
 	admin
 	ownPods // auth.ActionPods; then owner or admin for /pods/{id}: 404 for others
 )
 
 func (a access) String() string {
-	return [...]string{"public", "agent token", "agent auth", "session only", "kubectl", "inference", "self", "summary", "view", "deploy", "admin", "pods"}[a]
+	return [...]string{"public", "agent token", "agent auth", "session only", "kubectl", "inference", "self", "summary", "view", "cluster view", "deploy", "admin", "pods"}[a]
 }
 
 // routeMatrix is the authorization table for every route the hub registers.
@@ -112,6 +113,9 @@ var routeMatrix = slices.Concat([]route{
 	{http.MethodGet, "/api/v1/billing/usage/export.csv", ownPods}, // the same
 	{http.MethodGet, "/api/v1/billing/statements", ownPods},       // the same
 	{http.MethodGet, "/api/v1/billing/prices", self},              // history for admins only
+
+	{http.MethodGet, "/api/v1/clusters/{id}/resources", clusterView},
+	{http.MethodGet, "/api/v1/clusters/{id}/workloads", clusterView},
 
 	{http.MethodPost, "/api/v1/inference", deploy},
 	{http.MethodDelete, "/api/v1/inference/{id}", deploy},
@@ -265,7 +269,7 @@ func expectedOutcome(a access, c caller) string {
 	case a == sessionOnly:
 		return "allowed"
 	}
-	need := map[access]auth.Action{view: auth.ActionView, deploy: auth.ActionDeploy, admin: auth.ActionAdmin, ownPods: auth.ActionPods}[a]
+	need := map[access]auth.Action{view: auth.ActionView, clusterView: auth.ActionClusterView, deploy: auth.ActionDeploy, admin: auth.ActionAdmin, ownPods: auth.ActionPods}[a]
 	if auth.Can(c.role, need) {
 		return "allowed"
 	}
