@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.1.0 (2026-12-05)
+
+- REL-1: release workflow (`.github/workflows/release.yaml`): a tag `v0.x.y` pushes the images to
+  `ghcr.io/jxdn` for linux/amd64 and linux/arm64, each built on a native runner and joined into one tag.
+
 - CV-1, cluster view (needs gpucloud-api v0.16.0): `GET /api/v1/clusters/{id}/resources`
   (nodes and totals: CPU, memory, GPU capacity / allocatable / requested, pod counts, optional
   metrics.k8s.io usage) and `GET /api/v1/clusters/{id}/workloads?namespace=` (pods, at most
